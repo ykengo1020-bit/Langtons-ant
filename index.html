@@ -71,6 +71,10 @@ body.panel-hidden .topbar{max-width:calc(100vw - 32px)}
 .brand span{font-size:11.5px;color:var(--sub);white-space:nowrap}
 .controls{display:flex;align-items:center;gap:6px;margin:0 8px}
 .icon-btn.on{background:var(--accent);color:#fff}
+.jump{display:flex;align-items:center;gap:4px;margin-left:4px;font-size:12.5px;color:var(--sub);font-weight:500}
+.jump .field{width:104px;padding:6px 10px;text-align:right;border-radius:9px;-moz-appearance:textfield}
+.jump .field::-webkit-inner-spin-button,.jump .field::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.jump-chips{display:none}
 .tool.on{background:var(--accent);color:#fff}
 .icon-btn{
   width:38px;height:38px;border-radius:50%;display:grid;place-items:center;color:var(--text);
@@ -275,6 +279,10 @@ input[type=number]::-webkit-inner-spin-button{opacity:.4}
 }
 @media (max-width:480px){
   .brand{display:none}
+  .opt-btn,.stat:nth-child(2){display:none}
+  .icon-btn{width:34px;height:34px}
+  .jump .field{width:70px}
+  .controls{gap:2px}
   .controls{margin-left:0}
 }
 </style>
@@ -286,8 +294,11 @@ input[type=number]::-webkit-inner-spin-button{opacity:.4}
   <div class="brand"><b>Langton's Ant</b><span>ラングトンのアリ</span></div>
   <div class="controls">
     <button class="icon-btn" id="btnReset" title="初期配置に戻す (Backspace)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
+    <button class="icon-btn" id="btnBack" title="指定した手数だけ巻き戻す (←)"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 6.2v11.6c0 .8-.9 1.2-1.5.7L2.8 13c-.6-.5-.6-1.4 0-1.9l6.7-5.6c.6-.5 1.5 0 1.5.7z"/><path d="M21 6.2v11.6c0 .8-.9 1.2-1.5.7L12.8 13c-.6-.5-.6-1.4 0-1.9l6.7-5.6c.6-.5 1.5 0 1.5.7z"/></svg></button>
+    <button class="icon-btn opt-btn" id="btnRev" title="逆再生 (Shift+Space)"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5.2v13.6c0 .9-1 1.4-1.7.9l-10-6.8c-.6-.4-.6-1.3 0-1.7l10-6.8c.7-.5 1.7 0 1.7.8z"/></svg></button>
     <button class="play-btn" id="btnPlay" title="再生 / 一時停止 (Space)"></button>
-    <button class="icon-btn" id="btnStep" title="1ステップ進める (→)"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5.6v12.8c0 .8.9 1.3 1.5.8l8.6-6.4c.5-.4.5-1.2 0-1.6L7.5 4.8C6.9 4.3 6 4.8 6 5.6z"/><rect x="17" y="5" width="2.6" height="14" rx="1.3"/></svg></button>
+    <button class="icon-btn" id="btnStep" title="指定した手数だけ進める (→)"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 6.2v11.6c0 .8.9 1.2 1.5.7l6.7-5.5c.6-.5.6-1.4 0-1.9L4.5 5.5C3.9 5 3 5.4 3 6.2z"/><path d="M13 6.2v11.6c0 .8.9 1.2 1.5.7l6.7-5.5c.6-.5.6-1.4 0-1.9l-6.7-5.6c-.6-.5-1.5 0-1.5.7z"/></svg></button>
+    <label class="jump" title="戻る／進むボタンで動かす手数"><input class="field" id="inJump" type="number" min="1" step="1" value="1"><span>手</span></label>
   </div>
   <div class="stats">
     <div class="stat"><small>ステップ</small><b id="stSteps">0</b></div>
@@ -351,6 +362,15 @@ input[type=number]::-webkit-inner-spin-button{opacity:.4}
           <input type="range" id="rgPer" min="0" max="1000" step="1">
         </div>
         <div class="note" id="speedNote"></div>
+        <div>
+          <div class="row between"><span class="label-strong">巻き戻し・早送りの手数</span>
+            <div class="num-wrap"><input class="field" id="inJump2" type="number" min="1" step="1"><span class="unit">手</span></div>
+          </div>
+          <div class="chips" id="jumpChips" style="margin-top:8px">
+            <button class="chip" data-j="1">1</button><button class="chip" data-j="10">10</button><button class="chip" data-j="100">100</button><button class="chip" data-j="1000">1,000</button><button class="chip" data-j="10000">1万</button><button class="chip" data-j="100000">10万</button><button class="chip" data-j="1000000">100万</button>
+          </div>
+          <div class="note" style="margin-top:8px">上のバーの <b>◀◀</b> / <b>▶▶</b>（キーボードの ← / →）でこの手数だけ戻る・進む。ラングトンのアリは逆算できるので、何手でも正確に巻き戻せます。<b>◀</b> で逆再生。</div>
+        </div>
       </div>
     </details>
 
@@ -447,7 +467,7 @@ input[type=number]::-webkit-inner-spin-button{opacity:.4}
       </div>
     </details>
 
-    <div class="note" style="text-align:center;padding:6px 0 0">Space 再生 / → 1歩 / Backspace 初期配置へ / H B R A ツール / F 全体表示</div>
+    <div class="note" style="text-align:center;padding:6px 0 0">Space 再生 / Shift+Space 逆再生 / ← → 戻る・進む / Backspace 初期配置へ / H B R A ツール / F 全体表示</div>
   </div>
 </aside>
 

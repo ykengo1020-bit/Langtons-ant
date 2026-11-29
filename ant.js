@@ -45,7 +45,8 @@ function clearChunks(){ chunks.clear(); for (const a of ants) a.ch = null; needR
 /* ====================== state ====================== */
 let ants = [];
 let rule = 'RL', turn = new Int8Array([1,3]), nStates = 2;
-let steps = 0, running = false;
+let steps = 0, running = false, playDir = 1;
+let jumpN = 1, pendingJump = 0, jumpTotal = 0;
 let intervalMs = 10, perTick = 1;
 let tool = 'brush', brushSize = 1, paintColor = 1, antDir = 0;
 let saveWhat = 'now';
@@ -139,6 +140,33 @@ function stepMany(count, deadline){
   if (done){ steps += done; statSteps += done; needRender = true; }
   return done;
 }
+// 逆算：最後に動いたアリから順に1手ずつ戻す（ルールが可逆なので記録なしで正確に戻せる）
+function unstepMany(count, deadline){
+  count = Math.min(count, steps);
+  let done = 0;
+  const t = turn, n = nStates, P = PAL32;
+  while (done < count && ants.length){
+    const chunk = Math.min(count - done, 256);
+    const A = ants, L = A.length;
+    for (let c = 0; c < chunk; c++){
+      for (let k = L - 1; k >= 0; k--){
+        const a = A[k];
+        const x = a.x - DX[a.d], y = a.y - DY[a.d];
+        let ch = a.ch;
+        if (!ch || (x >> CSH) !== ch.cx || (y >> CSH) !== ch.cy) ch = getChunk(x >> CSH, y >> CSH);
+        a.ch = ch; a.x = x; a.y = y;
+        const i = ((y & CM) << CSH) | (x & CM);
+        const ns = ch.d[i], s = ns === 0 ? n - 1 : ns - 1;
+        ch.d[i] = s; ch.b[i] = P[s]; ch.dirty = true;
+        a.d = (a.d - t[s]) & 3;
+      }
+    }
+    done += chunk;
+    if (performance.now() > deadline) break;
+  }
+  if (done){ steps -= done; statSteps += done; needRender = true; }
+  return done;
+}
 function cloneAnts(list){ return list.map(a => ({ x:a.x, y:a.y, d:a.d, c:a.c, ch:null })); }
 function snapshot(){
   const cs = [];
@@ -153,17 +181,47 @@ function restore(s){
   needRender = true; updateStats();
 }
 function ensureInitial(){ if (steps === 0) initial = snapshot(); }
-function play(){
+function play(dir = 1){
   if (!ants.length){ toast('まずアリを置いてください（Aキー）'); return; }
-  ensureInitial();
-  running = true; acc = intervalMs; updatePlayBtn();
+  if (dir < 0 && steps <= 0){ toast('これ以上は戻れません（ステップ0）'); return; }
+  cancelJump();
+  if (dir > 0) ensureInitial();
+  playDir = dir; running = true; acc = intervalMs; updatePlayBtn();
 }
 function pause(){ running = false; updatePlayBtn(); }
-function togglePlay(){ running ? pause() : play(); }
-function stepOnce(){
-  if (!ants.length){ toast('アリがいません'); return; }
-  ensureInitial(); stepMany(perTick, Infinity); updateStats();
+function togglePlay(){ running && playDir > 0 ? pause() : play(1); }
+function toggleReverse(){ running && playDir < 0 ? pause() : play(-1); }
+function cancelJump(){ if (pendingJump){ pendingJump = 0; updateStats(); } }
+function setJumpN(v, from){
+  jumpN = clamp(Math.round(+v || 1), 1, 1e12);
+  if (from !== 'a') $('#inJump').value = jumpN;
+  if (from !== 'b') $('#inJump2').value = jumpN;
+  $$('#jumpChips .chip').forEach(c => c.classList.toggle('on', +c.dataset.j === jumpN));
+  store.set('langton.jump', jumpN);
 }
+function jumpBy(n){
+  if (!ants.length){ toast('アリがいません'); return; }
+  pause();
+  if (n > 0) ensureInitial();
+  if (n < 0){
+    if (steps <= 0){ toast('これ以上は戻れません（ステップ0）'); return; }
+    if (-n > steps) n = -steps;
+  }
+  pendingJump = n; jumpTotal = Math.abs(n);
+  runJump(performance.now() + (jumpTotal > 200000 ? 30 : 1e9));
+}
+function runJump(deadline){
+  if (!pendingJump) return;
+  if (pendingJump > 0) pendingJump -= stepMany(pendingJump, deadline);
+  else pendingJump += unstepMany(-pendingJump, deadline);
+  if (pendingJump < 0 && steps <= 0) pendingJump = 0;
+  if (pendingJump){
+    const pct = Math.floor((1 - Math.abs(pendingJump) / jumpTotal) * 100);
+    toast(`${jumpTotal > 0 && pendingJump < 0 ? '巻き戻し中' : '早送り中'}… ${pct}%`);
+  } else if (jumpTotal > 200000) toast('完了しました');
+  updateStats();
+}
+function stepOnce(){ jumpBy(jumpN); }
 function resetToInitial(){
   pause();
   if (initial){ restore(initial); steps = 0; toast('初期配置に戻しました'); }
@@ -171,7 +229,7 @@ function resetToInitial(){
   else toast('まだ再生していません');
   updateStats();
 }
-function newBoardState(){ steps = 0; initial = null; pause(); updateStats(); }
+function newBoardState(){ steps = 0; initial = null; pendingJump = 0; pause(); updateStats(); }
 
 /* ====================== undo ====================== */
 function pushUndo(){
@@ -498,9 +556,22 @@ $('#btnFollowM').onclick = () => setFollow(!follow);
 
 const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.2v13.6c0 .9 1 1.4 1.7.9l10-6.8c.6-.4.6-1.3 0-1.7l-10-6.8C9 4 8 4.4 8 5.2z"/></svg>';
 const ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4.2" height="15" rx="1.4"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.4"/></svg>';
-function updatePlayBtn(){ $('#btnPlay').innerHTML = running ? ICON_PAUSE : ICON_PLAY; }
+function updatePlayBtn(){
+  $('#btnPlay').innerHTML = running && playDir > 0 ? ICON_PAUSE : ICON_PLAY;
+  $('#btnRev').classList.toggle('on', running && playDir < 0);
+  $('#btnRev').innerHTML = running && playDir < 0 ? ICON_PAUSE : ICON_REV;
+}
+const ICON_REV = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5.2v13.6c0 .9-1 1.4-1.7.9l-10-6.8c-.6-.4-.6-1.3 0-1.7l10-6.8c.7-.5 1.7 0 1.7.8z"/></svg>';
 $('#btnPlay').onclick = togglePlay;
-$('#btnStep').onclick = stepOnce;
+$('#btnRev').onclick = toggleReverse;
+$('#btnStep').onclick = () => jumpBy(jumpN);
+$('#btnBack').onclick = () => jumpBy(-jumpN);
+$('#inJump').addEventListener('input', e => { if (e.target.value !== '') setJumpN(e.target.value, 'a'); });
+$('#inJump').addEventListener('change', e => setJumpN(e.target.value));
+$('#inJump2').addEventListener('input', e => { if (e.target.value !== '') setJumpN(e.target.value, 'b'); });
+$('#inJump2').addEventListener('change', e => setJumpN(e.target.value));
+for (const id of ['#inJump', '#inJump2']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+$$('#jumpChips .chip').forEach(c => c.onclick = () => setJumpN(+c.dataset.j));
 $('#btnReset').onclick = resetToInitial;
 
 function togglePanel(force){
@@ -823,10 +894,12 @@ setInterval(() => {
 document.addEventListener('keydown', e => {
   if (e.target.matches('input, textarea, select')) return;
   const k = e.key;
+  if (k === ' ' && e.shiftKey){ e.preventDefault(); if (!e.repeat) toggleReverse(); return; }
   if (k === ' '){ e.preventDefault(); if (!e.repeat){ spaceDown = true; spaceUsedForPan = false; } return; }
   if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z'){ e.preventDefault(); undo(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (k === 'ArrowRight' || k === '.'){ e.preventDefault(); stepOnce(); }
+  if (k === 'ArrowRight' || k === '.'){ e.preventDefault(); jumpBy(jumpN); }
+  else if (k === 'ArrowLeft' || k === ','){ e.preventDefault(); jumpBy(-jumpN); }
   else if (k === 'Backspace'){ e.preventDefault(); resetToInitial(); }
   else if (k === 'h' || k === 'H') setTool('hand');
   else if (k === 'b' || k === 'B') setTool('brush');
@@ -842,6 +915,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('keyup', e => {
   if (e.key === ' ' && !e.target.matches('input, textarea, select')){
     e.preventDefault();
+    if (!spaceDown) return;
     spaceDown = false;
     if (!spaceUsedForPan) togglePlay();
   }
@@ -851,19 +925,22 @@ document.addEventListener('keyup', e => {
 let last = performance.now(), acc = 0;
 function frame(now){
   const dt = Math.min(now - last, 250); last = now;
-  if (running){
+  if (pendingJump) runJump(performance.now() + 30);
+  else if (running){
     const deadline = performance.now() + 12;
-    if (intervalMs <= 0) stepMany(Infinity, deadline);
+    const run = playDir > 0 ? stepMany : unstepMany;
+    if (intervalMs <= 0) run(Infinity, deadline);
     else {
       acc += dt;
       const ticks = Math.floor(acc / intervalMs);
       if (ticks > 0){
         acc -= ticks * intervalMs;
         const want = ticks * perTick;
-        const done = stepMany(want, deadline);
+        const done = run(want, deadline);
         if (done < want) acc = 0;
       }
     }
+    if (playDir < 0 && steps <= 0){ pause(); toast('ステップ0まで戻りました'); }
   }
   followStep();
   if (needRender){ render(); needRender = false; }
@@ -875,7 +952,7 @@ function init(){
   if (innerWidth <= 860) document.body.classList.add('panel-hidden');
   const sp = store.get('langton.speed', null);
   setIntervalMs(sp ? sp.ms : 10); setPerTick(sp ? sp.per : 1);
-  setBrush(1); setAntDir(0); setSaveWhat('now');
+  setBrush(1); setAntDir(0); setSaveWhat('now'); setJumpN(store.get('langton.jump', 1));
   setRangeFill($('#rgNoise'));
   setRule('RL', true);
   ants = [makeAnt(0, 0, 0)];
