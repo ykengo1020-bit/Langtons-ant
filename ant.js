@@ -54,6 +54,8 @@ let initial = null;
 const undoStack = [];
 let antColorIdx = 0;
 let follow = false;
+let advanced = false;
+const effJump = () => advanced ? jumpN : 1;
 const V = { s: 8, ox: 0, oy: 0 };
 
 const cv = $('#board'), ctx = cv.getContext('2d');
@@ -564,8 +566,8 @@ function updatePlayBtn(){
 const ICON_REV = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5.2v13.6c0 .9-1 1.4-1.7.9l-10-6.8c-.6-.4-.6-1.3 0-1.7l10-6.8c.7-.5 1.7 0 1.7.8z"/></svg>';
 $('#btnPlay').onclick = togglePlay;
 $('#btnRev').onclick = toggleReverse;
-$('#btnStep').onclick = () => jumpBy(jumpN);
-$('#btnBack').onclick = () => jumpBy(-jumpN);
+$('#btnStep').onclick = () => jumpBy(effJump());
+$('#btnBack').onclick = () => jumpBy(-effJump());
 $('#inJump').addEventListener('input', e => { if (e.target.value !== '') setJumpN(e.target.value, 'a'); });
 $('#inJump').addEventListener('change', e => setJumpN(e.target.value));
 $('#inJump2').addEventListener('input', e => { if (e.target.value !== '') setJumpN(e.target.value, 'b'); });
@@ -593,13 +595,15 @@ function setIntervalMs(ms, from){
   if (from !== 'input') $('#inMs').value = ms;
   setRangeFill($('#rgMs'));
   $$('#msChips .chip').forEach(c => c.classList.toggle('on', +c.dataset.ms === ms));
+  if (from !== 'easy') $('#rgEasy').value = msToEasy(ms);
+  setRangeFill($('#rgEasy')); updateEasyLabel();
   updateSpeedNote(); store.set('langton.speed', { ms:intervalMs, per:perTick });
 }
 function setPerTick(n, from){
   n = clamp(Math.round(+n || 1), 1, 10000000); perTick = n;
   if (from !== 'range') $('#rgPer').value = posFromPer(n);
   if (from !== 'input') $('#inPer').value = n;
-  setRangeFill($('#rgPer'));
+  setRangeFill($('#rgPer')); updateEasyLabel();
   updateSpeedNote(); store.set('langton.speed', { ms:intervalMs, per:perTick });
 }
 function updateSpeedNote(){
@@ -610,6 +614,14 @@ function updateSpeedNote(){
     el.innerHTML = `目標 <b>${sps >= 1 ? fmt(sps) : sps.toFixed(2)} ステップ/秒</b>（${intervalMs}ms ごとに ${fmt(perTick)} 歩）。上限はPCの性能次第です。`;
   }
 }
+const easyToMs = v => v >= 100 ? 0 : +(Math.pow(10, 3 - v/100*4)).toPrecision(2);
+const msToEasy = ms => ms <= 0 ? 100 : clamp(Math.round((3 - Math.log10(ms)) / 4 * 100), 0, 99);
+function updateEasyLabel(){
+  const el = $('#easyLbl'); if (!el) return;
+  if (intervalMs <= 0) el.textContent = '最速';
+  else { const sps = perTick * 1000 / intervalMs; el.textContent = `約 ${sps >= 10 ? fmt(sps) : sps.toFixed(1)} 歩/秒`; }
+}
+$('#rgEasy').oninput = e => { if (perTick !== 1) setPerTick(1); setIntervalMs(easyToMs(+e.target.value), 'easy'); };
 $('#rgMs').oninput = e => setIntervalMs(msFromPos(+e.target.value), 'range');
 $('#inMs').oninput = e => { if (e.target.value !== '') setIntervalMs(e.target.value, 'input'); };
 $('#inMs').onchange = e => setIntervalMs(e.target.value);
@@ -617,6 +629,23 @@ $('#rgPer').oninput = e => setPerTick(perFromPos(+e.target.value), 'range');
 $('#inPer').oninput = e => { if (e.target.value !== '') setPerTick(e.target.value, 'input'); };
 $('#inPer').onchange = e => setPerTick(e.target.value);
 $$('#msChips .chip').forEach(c => c.onclick = () => setIntervalMs(+c.dataset.ms));
+
+/* --- beginner / advanced --- */
+function setAdvanced(on, silent){
+  advanced = !!on;
+  document.body.classList.toggle('advanced', advanced);
+  $('#advToggle').checked = advanced;
+  $('#modeDesc').textContent = advanced ? 'すべての機能を表示しています' : 'オンにするとルール変更・手数指定・逆再生・細かい速度設定などが使えます';
+  $('#btnBack').title = advanced ? '指定した手数だけ巻き戻す (←)' : '1手戻る (←)';
+  $('#btnStep').title = advanced ? '指定した手数だけ進める (→)' : '1手進む (→)';
+  if (!advanced){
+    if (tool === 'rect') setTool('brush');
+    if (running && playDir < 0) pause();
+  }
+  store.set('langton.advanced', advanced);
+  if (!silent) toast(advanced ? '上級者モード：オン' : '上級者モード：オフ');
+}
+$('#advToggle').onchange = e => setAdvanced(e.target.checked);
 
 /* --- ants --- */
 function setAntDir(d){ antDir = d; $$('#dirSeg button').forEach(b => b.classList.toggle('on', +b.dataset.d === d)); }
@@ -747,7 +776,7 @@ function simulateThumb(pr){
 function renderPresets(){
   const el = $('#presetGrid'); el.innerHTML = '';
   PRESETS.forEach((pr, idx) => {
-    const b = document.createElement('button'); b.className = 'card';
+    const b = document.createElement('button'); b.className = 'card' + (pr.rule ? ' adv' : '');
     const c = document.createElement('canvas'); c.width = c.height = 150;
     b.appendChild(c);
     if (pr.rule){ const t = document.createElement('span'); t.className = 'tag'; t.textContent = pr.rule.length > 7 ? pr.rule.slice(0,6) + '…' : pr.rule; b.appendChild(t); }
@@ -894,16 +923,16 @@ setInterval(() => {
 document.addEventListener('keydown', e => {
   if (e.target.matches('input, textarea, select')) return;
   const k = e.key;
-  if (k === ' ' && e.shiftKey){ e.preventDefault(); if (!e.repeat) toggleReverse(); return; }
+  if (k === ' ' && e.shiftKey && advanced){ e.preventDefault(); if (!e.repeat) toggleReverse(); return; }
   if (k === ' '){ e.preventDefault(); if (!e.repeat){ spaceDown = true; spaceUsedForPan = false; } return; }
   if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z'){ e.preventDefault(); undo(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (k === 'ArrowRight' || k === '.'){ e.preventDefault(); jumpBy(jumpN); }
-  else if (k === 'ArrowLeft' || k === ','){ e.preventDefault(); jumpBy(-jumpN); }
+  if (k === 'ArrowRight' || k === '.'){ e.preventDefault(); jumpBy(effJump()); }
+  else if (k === 'ArrowLeft' || k === ','){ e.preventDefault(); jumpBy(-effJump()); }
   else if (k === 'Backspace'){ e.preventDefault(); resetToInitial(); }
   else if (k === 'h' || k === 'H') setTool('hand');
   else if (k === 'b' || k === 'B') setTool('brush');
-  else if (k === 'r' || k === 'R') setTool('rect');
+  else if ((k === 'r' || k === 'R') && advanced) setTool('rect');
   else if (k === 'a' || k === 'A') setTool('ant');
   else if (k === 'f' || k === 'F') fit();
   else if (k === 'c' || k === 'C') setFollow(!follow);
@@ -952,6 +981,7 @@ function init(){
   if (innerWidth <= 860) document.body.classList.add('panel-hidden');
   const sp = store.get('langton.speed', null);
   setIntervalMs(sp ? sp.ms : 10); setPerTick(sp ? sp.per : 1);
+  setAdvanced(store.get('langton.advanced', false), true);
   setBrush(1); setAntDir(0); setSaveWhat('now'); setJumpN(store.get('langton.jump', 1));
   setRangeFill($('#rgNoise'));
   setRule('RL', true);
