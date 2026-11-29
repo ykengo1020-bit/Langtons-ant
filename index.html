@@ -1,0 +1,1262 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Langton's Ant — ラングトンのアリ</title>
+<meta name="description" content="ラングトンのアリを自由に描いて、置いて、走らせるシミュレーター">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b0d" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d1d1f'/%3E%3Crect x='6' y='6' width='10' height='10' fill='%23f5f5f7'/%3E%3Crect x='16' y='16' width='10' height='10' fill='%23f5f5f7'/%3E%3Cpath d='M21 6l5 8h-10z' fill='%23ff375f'/%3E%3C/svg%3E">
+<style>
+:root{
+  --accent:#0071e3; --accent-2:#2997ff;
+  --bg:#e4e4e9; --bg-2:#d8d8de;
+  --glass:rgba(255,255,255,.72); --glass-border:rgba(0,0,0,.07);
+  --text:#1d1d1f; --sub:#6e6e73; --faint:#aeaeb2;
+  --fill:rgba(118,118,128,.12); --fill-2:rgba(118,118,128,.2);
+  --card:rgba(255,255,255,.6);
+  --shadow:0 12px 40px rgba(0,0,0,.10),0 1px 3px rgba(0,0,0,.06);
+  --radius:20px;
+  --panel-w:340px;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --accent:#0a84ff; --accent-2:#409cff;
+    --bg:#0b0b0d; --bg-2:#1c1c1e;
+    --glass:rgba(30,30,34,.68); --glass-border:rgba(255,255,255,.09);
+    --text:#f5f5f7; --sub:#98989d; --faint:#636366;
+    --fill:rgba(118,118,128,.24); --fill-2:rgba(118,118,128,.36);
+    --card:rgba(255,255,255,.05);
+    --shadow:0 12px 40px rgba(0,0,0,.55),0 1px 3px rgba(0,0,0,.3);
+  }
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Helvetica Neue","Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic UI",Meiryo,sans-serif;
+  background:var(--bg); color:var(--text);
+  -webkit-font-smoothing:antialiased; letter-spacing:-.01em;
+  user-select:none; -webkit-user-select:none;
+}
+body::before{
+  content:""; position:fixed; inset:0; pointer-events:none;
+  background:
+    radial-gradient(60vmax 50vmax at 15% 10%, rgba(10,132,255,.10), transparent 60%),
+    radial-gradient(50vmax 40vmax at 85% 90%, rgba(255,55,95,.08), transparent 60%);
+}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:none;background:none}
+#board{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#board.tool-hand{cursor:grab}
+#board.tool-hand.dragging{cursor:grabbing}
+#board.tool-brush,#board.tool-rect,#board.tool-ant{cursor:crosshair}
+
+.glass{
+  background:var(--glass);
+  backdrop-filter:saturate(180%) blur(28px); -webkit-backdrop-filter:saturate(180%) blur(28px);
+  border:.5px solid var(--glass-border); box-shadow:var(--shadow);
+}
+
+/* ---------- top bar ---------- */
+.topbar{
+  position:fixed; top:16px; left:16px; right:calc(var(--panel-w) + 32px);
+  height:60px; border-radius:var(--radius); display:flex; align-items:center; gap:12px; padding:0 10px 0 18px; z-index:5;
+  transition:right .45s cubic-bezier(.2,.8,.2,1);
+}
+body.panel-hidden .topbar{right:16px}
+.brand{display:flex;flex-direction:column;line-height:1.1;min-width:0}
+.brand b{font-size:17px;font-weight:700;letter-spacing:-.02em;white-space:nowrap}
+.brand span{font-size:11.5px;color:var(--sub);white-space:nowrap}
+.controls{display:flex;align-items:center;gap:6px;margin:0 auto}
+.icon-btn{
+  width:38px;height:38px;border-radius:50%;display:grid;place-items:center;color:var(--text);
+  transition:background .2s, transform .15s;
+}
+.icon-btn:hover{background:var(--fill)}
+.icon-btn:active{transform:scale(.92)}
+.icon-btn svg{width:20px;height:20px}
+.play-btn{
+  width:46px;height:46px;border-radius:50%;display:grid;place-items:center;
+  background:var(--accent);color:#fff;box-shadow:0 4px 14px rgba(0,113,227,.35);
+  transition:transform .15s, background .2s, box-shadow .2s;
+}
+.play-btn:hover{background:var(--accent-2)}
+.play-btn:active{transform:scale(.92)}
+.play-btn svg{width:22px;height:22px}
+.stats{display:flex;gap:18px;align-items:center;padding-right:4px}
+.stat{display:flex;flex-direction:column;align-items:flex-end;line-height:1.15}
+.stat small{font-size:10.5px;color:var(--sub);font-weight:500;letter-spacing:.02em}
+.stat b{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.divider{width:.5px;height:28px;background:var(--glass-border)}
+
+/* ---------- dock ---------- */
+.dock{
+  position:fixed; left:16px; top:50%; transform:translateY(-50%);
+  padding:8px; border-radius:22px; display:flex; flex-direction:column; gap:4px; z-index:5;
+}
+.tool{
+  width:44px;height:44px;border-radius:14px;display:grid;place-items:center;color:var(--sub);position:relative;
+  transition:background .2s,color .2s,transform .15s;
+}
+.tool:hover{background:var(--fill);color:var(--text)}
+.tool:active{transform:scale(.92)}
+.tool.active{background:var(--accent);color:#fff;box-shadow:0 4px 12px rgba(0,113,227,.3)}
+.tool svg{width:22px;height:22px}
+.tool .kbd{position:absolute;right:4px;bottom:3px;font-size:8.5px;font-weight:600;opacity:.55}
+.dock hr{border:none;height:.5px;background:var(--glass-border);margin:4px 6px}
+
+/* ---------- zoom / hint ---------- */
+.zoom{
+  position:fixed; right:calc(var(--panel-w) + 32px); bottom:16px; z-index:5;
+  border-radius:999px; display:flex; align-items:center; padding:4px; gap:2px;
+  transition:right .45s cubic-bezier(.2,.8,.2,1);
+}
+body.panel-hidden .zoom{right:16px}
+.zoom .icon-btn{width:34px;height:34px}
+.zoom .icon-btn svg{width:18px;height:18px}
+.zoom span{min-width:54px;text-align:center;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.hint{
+  position:fixed; left:50%; bottom:16px; transform:translateX(-50%); z-index:4;
+  border-radius:999px; padding:9px 16px; font-size:12.5px; color:var(--sub); white-space:nowrap;
+  max-width:calc(100vw - var(--panel-w) - 520px); overflow:hidden; text-overflow:ellipsis;
+}
+.hint b{color:var(--text);font-weight:600}
+
+/* ---------- panel ---------- */
+.panel{
+  position:fixed; top:16px; right:16px; bottom:16px; width:var(--panel-w);
+  border-radius:var(--radius); z-index:6; display:flex; flex-direction:column; overflow:hidden;
+  transition:transform .45s cubic-bezier(.2,.8,.2,1), opacity .3s;
+}
+body.panel-hidden .panel{transform:translateX(calc(100% + 24px));opacity:0;pointer-events:none}
+.panel-head{display:flex;align-items:center;justify-content:space-between;padding:16px 14px 8px 20px}
+.panel-head h2{font-size:22px;font-weight:700;letter-spacing:-.025em}
+.panel-body{overflow-y:auto;padding:4px 12px 20px;flex:1;overscroll-behavior:contain}
+.panel-body::-webkit-scrollbar{width:8px}
+.panel-body::-webkit-scrollbar-thumb{background:var(--fill-2);border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+
+details.sec{background:var(--card);border-radius:16px;margin-bottom:10px;border:.5px solid var(--glass-border)}
+details.sec>summary{
+  list-style:none;cursor:pointer;padding:14px 16px;display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px;
+}
+details.sec>summary::-webkit-details-marker{display:none}
+details.sec>summary .ico{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:#fff;flex:none}
+details.sec>summary .ico svg{width:16px;height:16px}
+details.sec>summary::after{
+  content:"";margin-left:auto;width:8px;height:8px;border-right:2px solid var(--faint);border-bottom:2px solid var(--faint);
+  transform:rotate(45deg) translate(-2px,-2px);transition:transform .25s;
+}
+details.sec[open]>summary::after{transform:rotate(-135deg) translate(-2px,-2px)}
+.sec-body{padding:0 16px 16px;display:flex;flex-direction:column;gap:14px}
+
+.row{display:flex;align-items:center;gap:10px}
+.row.between{justify-content:space-between}
+.label{font-size:13px;color:var(--sub);font-weight:500}
+.label-strong{font-size:13.5px;font-weight:600}
+.note{font-size:11.5px;color:var(--sub);line-height:1.5}
+.note code{font-family:"SF Mono",ui-monospace,Menlo,monospace;background:var(--fill);padding:1px 5px;border-radius:5px;color:var(--text)}
+
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:26px;background:transparent;--p:50%;cursor:pointer}
+input[type=range]:focus{outline:none}
+input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:5px;background:linear-gradient(to right,var(--accent) var(--p),var(--fill-2) var(--p))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:50%;background:#fff;margin-top:-9.5px;box-shadow:0 2px 6px rgba(0,0,0,.25),0 0 0 .5px rgba(0,0,0,.08);transition:transform .15s}
+input[type=range]:active::-webkit-slider-thumb{transform:scale(1.12)}
+input[type=range]::-moz-range-track{height:5px;border-radius:5px;background:var(--fill-2)}
+input[type=range]::-moz-range-progress{height:5px;border-radius:5px;background:var(--accent)}
+input[type=range]::-moz-range-thumb{width:24px;height:24px;border:none;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+
+.field{
+  background:var(--fill);border:1px solid transparent;border-radius:10px;padding:7px 10px;font-size:14px;width:100%;
+  font-variant-numeric:tabular-nums;transition:border-color .2s, background .2s; outline:none;
+  user-select:text;-webkit-user-select:text;
+}
+.field:focus{border-color:var(--accent);background:transparent}
+.num-wrap{position:relative;flex:none}
+.num-wrap .field{width:112px;padding-right:34px;text-align:right}
+.num-wrap .unit{position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:12px;color:var(--sub);pointer-events:none}
+input[type=number]::-webkit-inner-spin-button{opacity:.4}
+
+.btn{
+  padding:8px 14px;border-radius:999px;background:var(--fill);font-size:13.5px;font-weight:500;white-space:nowrap;
+  transition:background .2s, transform .15s;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+}
+.btn:hover{background:var(--fill-2)}
+.btn:active{transform:scale(.96)}
+.btn.primary{background:var(--accent);color:#fff}
+.btn.primary:hover{background:var(--accent-2)}
+.btn.danger{color:#ff3b30}
+.btn.sm{padding:5px 11px;font-size:12.5px}
+.btn.block{flex:1}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{
+  padding:5px 11px;border-radius:999px;background:var(--fill);font-size:12.5px;font-weight:500;transition:all .2s;
+  font-variant-numeric:tabular-nums;
+}
+.chip:hover{background:var(--fill-2)}
+.chip.on{background:var(--accent);color:#fff}
+.chip.mono{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12px}
+
+.seg{display:flex;background:var(--fill);border-radius:10px;padding:2px;gap:2px}
+.seg button{flex:1;padding:6px 0;border-radius:8px;font-size:13px;font-weight:500;color:var(--text);transition:all .2s}
+.seg button.on{background:var(--glass);box-shadow:0 2px 6px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.04)}
+@media (prefers-color-scheme:dark){.seg button.on{background:#636366}}
+
+.swatches{display:flex;gap:8px;flex-wrap:wrap}
+.swatch{
+  width:34px;height:34px;border-radius:50%;position:relative;transition:transform .15s;
+  box-shadow:inset 0 0 0 .5px rgba(0,0,0,.2);
+}
+.swatch:hover{transform:scale(1.08)}
+.swatch.on::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2.5px solid var(--accent)}
+.swatch span{position:absolute;bottom:-17px;left:50%;transform:translateX(-50%);font-size:10px;color:var(--sub);white-space:nowrap}
+.swatches{padding-bottom:14px}
+
+.rule-vis{display:flex;gap:3px;flex-wrap:wrap}
+.rule-vis i{
+  font-style:normal;min-width:24px;height:24px;border-radius:7px;display:grid;place-items:center;font-size:11.5px;font-weight:700;
+  font-family:"SF Mono",ui-monospace,Menlo,monospace;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.2)
+}
+
+.grid-cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{
+  border-radius:14px;background:var(--fill);overflow:hidden;text-align:left;transition:transform .2s, box-shadow .2s;position:relative;
+}
+.card:hover{transform:translateY(-2px);box-shadow:0 8px 20px rgba(0,0,0,.12)}
+.card:active{transform:scale(.98)}
+.card canvas,.card img{display:block;width:100%;aspect-ratio:1;image-rendering:pixelated;background:#f5f5f7}
+.card .meta{padding:7px 9px 9px}
+.card .meta b{display:block;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .meta small{display:block;font-size:10.5px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.card .tag{position:absolute;top:6px;left:6px;font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-family:"SF Mono",ui-monospace,Menlo,monospace;backdrop-filter:blur(8px)}
+.card .del{
+  position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;
+  display:grid;place-items:center;opacity:0;transition:opacity .2s;backdrop-filter:blur(8px)
+}
+.card:hover .del{opacity:1}
+@media (hover:none){.card .del{opacity:1}}
+.card .del svg{width:12px;height:12px}
+.empty{font-size:12.5px;color:var(--sub);text-align:center;padding:16px 8px;border:1.5px dashed var(--fill-2);border-radius:14px;line-height:1.6}
+
+.toast{
+  position:fixed;left:50%;top:90px;transform:translate(-50%,-20px);opacity:0;z-index:50;
+  padding:10px 18px;border-radius:999px;font-size:13.5px;font-weight:500;pointer-events:none;
+  transition:all .35s cubic-bezier(.2,.8,.2,1);
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+.mobile-only{display:none}
+
+/* ---------- responsive ---------- */
+@media (max-width:860px){
+  :root{--panel-w:0px}
+  .topbar{left:8px;right:8px!important;top:8px;height:56px;padding:0 6px 0 14px;gap:6px}
+  .brand span{display:none}
+  .brand b{font-size:15px}
+  .stats{gap:10px}
+  .stat.opt{display:none}
+  .divider{display:none}
+  .panel{
+    top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:62vh;
+  }
+  body.panel-hidden .panel{transform:translateY(calc(100% + 24px))}
+  .dock{left:50%;top:auto;bottom:12px;transform:translateX(-50%);flex-direction:row;padding:6px;border-radius:20px}
+  .dock hr{width:.5px;height:auto;margin:6px 2px}
+  .tool{width:42px;height:42px}
+  .tool .kbd{display:none}
+  .zoom,.hint{display:none}
+  .mobile-only{display:grid}
+}
+@media (max-width:480px){
+  .brand{display:none}
+  .controls{margin-left:0}
+}
+</style>
+</head>
+<body>
+<canvas id="board" class="tool-brush"></canvas>
+
+<header class="topbar glass">
+  <div class="brand"><b>Langton's Ant</b><span>ラングトンのアリ</span></div>
+  <div class="controls">
+    <button class="icon-btn" id="btnReset" title="初期配置に戻す (Backspace)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
+    <button class="play-btn" id="btnPlay" title="再生 / 一時停止 (Space)"></button>
+    <button class="icon-btn" id="btnStep" title="1ステップ進める (→)"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5.6v12.8c0 .8.9 1.3 1.5.8l8.6-6.4c.5-.4.5-1.2 0-1.6L7.5 4.8C6.9 4.3 6 4.8 6 5.6z"/><rect x="17" y="5" width="2.6" height="14" rx="1.3"/></svg></button>
+  </div>
+  <div class="stats">
+    <div class="stat"><small>ステップ</small><b id="stSteps">0</b></div>
+    <div class="stat"><small>アリ</small><b id="stAnts">0</b></div>
+    <div class="stat opt"><small>速度</small><b id="stSps">0/s</b></div>
+  </div>
+  <div class="divider"></div>
+  <button class="icon-btn" id="btnPanel" title="パネルの表示切替 (P)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/></svg></button>
+</header>
+
+<nav class="dock glass" id="dock">
+  <button class="tool" data-tool="hand" title="移動 (H)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18M12 3 9.5 5.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/></svg><span class="kbd">H</span></button>
+  <button class="tool active" data-tool="brush" title="ブラシ (B)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5z"/><path d="M14.5 6l3 3"/></svg><span class="kbd">B</span></button>
+  <button class="tool" data-tool="rect" title="四角形 (R)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="4" y="5" width="16" height="14" rx="2.5"/><rect x="8" y="9" width="8" height="6" rx="1" fill="currentColor" stroke="none" opacity=".35"/></svg><span class="kbd">R</span></button>
+  <button class="tool" data-tool="ant" title="アリを置く (A)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="6.3" r="2.1" fill="currentColor"/><ellipse cx="12" cy="11.6" rx="1.9" ry="2.3" fill="currentColor"/><ellipse cx="12" cy="17.4" rx="2.9" ry="3.3" fill="currentColor"/><path d="M10.2 11 5.5 8.8M13.8 11l4.7-2.2M10.2 12.8 5.2 15.5M13.8 12.8l5 2.7M11 4.6 9.3 2.4M13 4.6l1.7-2.2"/></svg><span class="kbd">A</span></button>
+  <hr>
+  <button class="tool" id="btnUndo" title="元に戻す (Ctrl/⌘+Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+  <button class="tool mobile-only" id="btnFitM" title="全体表示"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</nav>
+
+<div class="zoom glass">
+  <button class="icon-btn" id="zOut" title="縮小 (-)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 12h12"/></svg></button>
+  <span id="zLabel">×2</span>
+  <button class="icon-btn" id="zIn" title="拡大 (+)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 12h12M12 6v12"/></svg></button>
+  <button class="icon-btn" id="zFit" title="全体表示 (F)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</div>
+
+<div class="hint glass" id="hint"></div>
+
+<aside class="panel glass" id="panel">
+  <div class="panel-head">
+    <h2>コントロール</h2>
+    <button class="icon-btn" id="btnPanelClose" title="閉じる"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <div class="panel-body">
+
+    <!-- SPEED -->
+    <details class="sec" open>
+      <summary><span class="ico" style="background:linear-gradient(135deg,#ff9f0a,#ff375f)"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M12 13l4-5"/><path d="M4.5 18a9 9 0 1 1 15 0"/></svg></span>スピード</summary>
+      <div class="sec-body">
+        <div>
+          <div class="row between"><span class="label-strong">1回の間隔</span>
+            <div class="num-wrap"><input class="field" id="inMs" type="number" min="0" step="any"><span class="unit">ms</span></div>
+          </div>
+          <input type="range" id="rgMs" min="0" max="1000" step="1">
+          <div class="chips" id="msChips">
+            <button class="chip" data-ms="0">最速</button>
+            <button class="chip" data-ms="1">1ms</button>
+            <button class="chip" data-ms="10">10ms</button>
+            <button class="chip" data-ms="50">50ms</button>
+            <button class="chip" data-ms="200">200ms</button>
+            <button class="chip" data-ms="1000">1秒</button>
+          </div>
+        </div>
+        <div>
+          <div class="row between"><span class="label-strong">1回あたりのステップ数</span>
+            <div class="num-wrap"><input class="field" id="inPer" type="number" min="1" step="1"><span class="unit">歩</span></div>
+          </div>
+          <input type="range" id="rgPer" min="0" max="1000" step="1">
+        </div>
+        <div class="note" id="speedNote"></div>
+      </div>
+    </details>
+
+    <!-- ANTS -->
+    <details class="sec" open>
+      <summary><span class="ico" style="background:linear-gradient(135deg,#ff375f,#bf5af2)"><svg viewBox="0 0 24 24" fill="#fff"><circle cx="12" cy="6" r="2.4"/><ellipse cx="12" cy="11.5" rx="2.2" ry="2.6"/><ellipse cx="12" cy="17.6" rx="3.3" ry="3.6"/></svg></span>アリ</summary>
+      <div class="sec-body">
+        <div>
+          <div class="label" style="margin-bottom:6px">置くときの向き</div>
+          <div class="seg" id="dirSeg">
+            <button data-d="0">↑</button><button data-d="1">→</button><button data-d="2">↓</button><button data-d="3">←</button><button data-d="4">ランダム</button>
+          </div>
+        </div>
+        <div class="row">
+          <span class="label-strong" style="flex:1">ランダムに追加</span>
+          <div class="num-wrap"><input class="field" id="inAntN" type="number" min="1" max="100000" value="10"><span class="unit">匹</span></div>
+        </div>
+        <div class="btns">
+          <button class="btn primary block" id="btnAddAnts">追加する</button>
+          <button class="btn block" id="btnCenterAnt">中央に1匹</button>
+          <button class="btn danger" id="btnClearAnts">全削除</button>
+        </div>
+        <div class="note">アリツールで盤面をクリックすると配置、既存のアリをクリックで向きを回転、右クリック（長押し）で削除。</div>
+      </div>
+    </details>
+
+    <!-- PAINT -->
+    <details class="sec" open>
+      <summary><span class="ico" style="background:linear-gradient(135deg,#0a84ff,#5e5ce6)"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 3L8 18.5z"/></svg></span>ペイント</summary>
+      <div class="sec-body">
+        <div>
+          <div class="label" style="margin-bottom:8px">色（左クリック）・右クリックで白</div>
+          <div class="swatches" id="swatches"></div>
+        </div>
+        <div>
+          <div class="row between"><span class="label-strong">ブラシサイズ</span>
+            <div class="num-wrap"><input class="field" id="inBrush" type="number" min="1" max="200" step="1"><span class="unit">px</span></div>
+          </div>
+          <input type="range" id="rgBrush" min="1" max="50" step="1">
+        </div>
+        <div class="btns">
+          <button class="btn block" id="btnClearBoard">真っ白に</button>
+          <button class="btn block" id="btnFillBlack">真っ黒に</button>
+          <button class="btn block" id="btnInvert">白黒反転</button>
+        </div>
+        <div>
+          <div class="row between"><span class="label-strong">ランダムノイズ</span><span class="label" id="noiseLbl">30%</span></div>
+          <input type="range" id="rgNoise" min="1" max="99" value="30">
+          <div class="btns" style="margin-top:6px"><button class="btn block" id="btnNoise">盤面全体に撒く</button><button class="btn block" id="btnNoiseC">中央だけ</button></div>
+        </div>
+      </div>
+    </details>
+
+    <!-- RULE & WORLD -->
+    <details class="sec">
+      <summary><span class="ico" style="background:linear-gradient(135deg,#30d158,#0a84ff)"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/><path d="M15 4h5v5M9 20H4v-5"/></svg></span>ルールと盤面</summary>
+      <div class="sec-body">
+        <div>
+          <div class="label-strong" style="margin-bottom:6px">ルール</div>
+          <input class="field" id="inRule" style="font-family:'SF Mono',ui-monospace,Menlo,monospace;letter-spacing:.1em;text-transform:uppercase" maxlength="12" spellcheck="false" autocomplete="off">
+          <div class="rule-vis" id="ruleVis" style="margin-top:8px"></div>
+          <div class="chips" id="ruleChips" style="margin-top:10px"></div>
+          <div class="note" style="margin-top:8px"><code>L</code>=左折 <code>R</code>=右折 <code>N</code>=直進 <code>U</code>=Uターン。n文字目は「n番目の色のマスに乗ったときの動き」で、通過したマスは次の色に変わります。標準のアリは <code>RL</code>（白で右・黒で左）。</div>
+        </div>
+        <div>
+          <div class="label-strong" style="margin-bottom:6px">端の扱い</div>
+          <div class="seg" id="edgeSeg"><button data-w="1">ループ（反対側へ）</button><button data-w="0">外に出たら消える</button></div>
+        </div>
+        <div>
+          <div class="label-strong" style="margin-bottom:6px">盤面サイズ</div>
+          <div class="row">
+            <input class="field" id="inW" type="number" min="8" max="2048" style="text-align:center">
+            <span class="label">×</span>
+            <input class="field" id="inH" type="number" min="8" max="2048" style="text-align:center">
+            <button class="btn primary" id="btnSize">適用</button>
+          </div>
+          <div class="chips" style="margin-top:8px" id="sizeChips">
+            <button class="chip" data-s="64">64</button><button class="chip" data-s="128">128</button><button class="chip" data-s="256">256</button><button class="chip" data-s="512">512</button><button class="chip" data-s="1024">1024</button>
+          </div>
+          <div class="note" style="margin-top:6px">サイズ変更時、今の絵は中央に残ります。</div>
+        </div>
+      </div>
+    </details>
+
+    <!-- PRESETS -->
+    <details class="sec" open>
+      <summary><span class="ico" style="background:linear-gradient(135deg,#ffd60a,#ff9f0a)"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg></span>プリセット</summary>
+      <div class="sec-body">
+        <div class="note">サムネイルは約1.2万ステップ後の姿です。</div>
+        <div class="grid-cards" id="presetGrid"></div>
+      </div>
+    </details>
+
+    <!-- SAVED -->
+    <details class="sec" open>
+      <summary><span class="ico" style="background:linear-gradient(135deg,#64d2ff,#0a84ff)"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h9l4 4v11a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg></span>マイ配置</summary>
+      <div class="sec-body">
+        <div class="row">
+          <input class="field" id="inSaveName" placeholder="名前（例：最強の迷路）" maxlength="40">
+          <button class="btn primary" id="btnSave">保存</button>
+        </div>
+        <div class="seg" id="saveWhatSeg"><button data-v="now">今の盤面</button><button data-v="init">再生前の初期配置</button></div>
+        <div class="grid-cards" id="savedGrid"></div>
+        <div class="btns">
+          <button class="btn sm block" id="btnExport">書き出し（JSON）</button>
+          <button class="btn sm block" id="btnImport">読み込み</button>
+          <input type="file" id="fileImport" accept=".json,application/json" hidden>
+        </div>
+        <div class="note">配置はこのブラウザに保存されます。別の端末へは「書き出し」で移せます。</div>
+      </div>
+    </details>
+
+    <div class="note" style="text-align:center;padding:6px 0 0">Space 再生 / → 1歩 / Backspace 初期配置へ / H B R A ツール / F 全体表示</div>
+  </div>
+</aside>
+
+<div class="toast glass" id="toast"></div>
+
+<script>
+'use strict';
+/* ====================== constants ====================== */
+const PAL = ['#f5f5f7','#1d1d1f','#0a84ff','#ff9f0a','#30d158','#bf5af2','#ff375f','#64d2ff','#ffd60a','#ac8e68','#5e5ce6','#66d4cf'];
+const PAL_NAMES = ['白','黒','青','橙','緑','紫','赤','水','黄','茶','藍','碧'];
+const ANT_COLORS = ['#ff375f','#0a84ff','#30d158','#ff9f0a','#bf5af2','#64d2ff','#ffd60a','#ff6482'];
+const DX = [0,1,0,-1], DY = [-1,0,1,0];
+const TURN = {R:1, L:3, N:0, U:2};
+const hexTo32 = h => { const n = parseInt(h.slice(1),16); return ((255<<24)|((n&255)<<16)|(((n>>8)&255)<<8)|((n>>16)&255))>>>0; };
+const PAL32 = PAL.map(hexTo32);
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+const fmt = n => Math.round(n).toLocaleString('ja-JP');
+
+/* ====================== state ====================== */
+let W = 256, H = 256;
+let grid = new Uint8Array(W*H);
+let ants = [];
+let rule = 'RL', turn = new Int8Array([1,3]), nStates = 2;
+let wrap = true;
+let steps = 0, running = false;
+let intervalMs = 10, perTick = 1;
+let tool = 'brush', brushSize = 1, paintColor = 1, antDir = 0;
+let saveWhat = 'now';
+let initial = null;
+const undoStack = [];
+let antColorIdx = 0;
+const V = { s: 2, ox: 0, oy: 0 };
+
+const cv = $('#board'), ctx = cv.getContext('2d');
+const off = document.createElement('canvas'), octx = off.getContext('2d');
+let img, buf, imgDirty = true, needRender = true, dpr = 1;
+
+/* ====================== storage helpers ====================== */
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); return true; }catch(e){ return false; } }
+};
+
+/* ====================== grid / image ====================== */
+function setupImage(){
+  off.width = W; off.height = H;
+  img = octx.createImageData(W, H);
+  buf = new Uint32Array(img.data.buffer);
+}
+function rebuildImage(){
+  for (let i = 0; i < grid.length; i++) buf[i] = PAL32[grid[i]];
+  imgDirty = needRender = true;
+}
+function resizeGrid(nw, nh, keep = true){
+  nw = clamp(nw|0, 8, 2048); nh = clamp(nh|0, 8, 2048);
+  const ng = new Uint8Array(nw*nh);
+  const dx = Math.floor((nw-W)/2), dy = Math.floor((nh-H)/2);
+  if (keep){
+    for (let y = 0; y < H; y++){ const ny = y+dy; if (ny < 0 || ny >= nh) continue;
+      for (let x = 0; x < W; x++){ const nx = x+dx; if (nx < 0 || nx >= nw) continue; ng[ny*nw+nx] = grid[y*W+x]; } }
+    ants = ants.map(a => ({...a, x:a.x+dx, y:a.y+dy})).filter(a => a.x>=0 && a.y>=0 && a.x<nw && a.y<nh);
+  } else ants = [];
+  W = nw; H = nh; grid = ng;
+  setupImage(); rebuildImage();
+  $('#inW').value = W; $('#inH').value = H;
+  markSizeChip();
+}
+function setCell(x, y, v){
+  if (x < 0 || y < 0 || x >= W || y >= H) return;
+  const i = y*W+x; grid[i] = v; buf[i] = PAL32[v]; imgDirty = true;
+}
+
+/* ====================== rule ====================== */
+function setRule(str, silent){
+  let r = String(str).toUpperCase().replace(/[^LRNU]/g, '').slice(0, 12);
+  if (r.length < 2) { if (!silent) toast('ルールは2文字以上（L/R/N/U）'); r = rule; }
+  rule = r; nStates = r.length;
+  turn = new Int8Array([...r].map(c => TURN[c]));
+  let changed = false;
+  for (let i = 0; i < grid.length; i++) if (grid[i] >= nStates){ grid[i] %= nStates; changed = true; }
+  if (changed) rebuildImage();
+  if (paintColor >= nStates) paintColor = 1;
+  $('#inRule').value = rule;
+  renderRuleVis(); renderSwatches(); markRuleChips();
+}
+function renderRuleVis(){
+  const el = $('#ruleVis'); el.innerHTML = '';
+  [...rule].forEach((c, i) => {
+    const t = document.createElement('i');
+    t.textContent = c; t.style.background = PAL[i];
+    t.style.color = (i === 0 || i === 8 || i === 7) ? '#1d1d1f' : '#fff';
+    t.title = `${PAL_NAMES[i]}のマス → ${({L:'左折',R:'右折',N:'直進',U:'Uターン'})[c]}`;
+    el.appendChild(t);
+  });
+}
+function renderSwatches(){
+  const el = $('#swatches'); el.innerHTML = '';
+  for (let i = 0; i < nStates; i++){
+    const b = document.createElement('button');
+    b.className = 'swatch' + (i === paintColor ? ' on' : '');
+    b.style.background = PAL[i];
+    b.innerHTML = `<span>${PAL_NAMES[i]}</span>`;
+    b.title = `${PAL_NAMES[i]}で塗る` + (i < 10 ? `（${i === 9 ? 0 : i+1}キー）` : '');
+    b.onclick = () => { paintColor = i; renderSwatches(); if (tool !== 'brush' && tool !== 'rect') setTool('brush'); };
+    el.appendChild(b);
+  }
+}
+const RULE_CHIPS = ['RL','RLR','LLRR','RRLL','LRRRRRLLR','RRLLLRLLLRRR','LLRRRLRLRLLR','RRLRLLRLRR'];
+function markRuleChips(){ $$('#ruleChips .chip').forEach(c => c.classList.toggle('on', c.dataset.r === rule)); }
+
+/* ====================== ants ====================== */
+function makeAnt(x, y, d){
+  if (d === undefined) d = antDir === 4 ? (Math.random()*4)|0 : antDir;
+  return { x, y, d, c: (antColorIdx++) % ANT_COLORS.length };
+}
+function antAt(x, y){ for (let i = ants.length-1; i >= 0; i--) if (ants[i].x === x && ants[i].y === y) return i; return -1; }
+
+/* ====================== simulation ====================== */
+let statSteps = 0;
+function stepMany(count, deadline){
+  let done = 0;
+  const g = grid, b = buf, t = turn, n = nStates, P = PAL32, w = W, h = H, wr = wrap;
+  while (done < count && ants.length){
+    const chunk = Math.min(count - done, 256);
+    for (let c = 0; c < chunk; c++){
+      let dead = false;
+      const A = ants;
+      for (let k = 0, L = A.length; k < L; k++){
+        const a = A[k];
+        const i = a.y*w + a.x, s = g[i];
+        const d = (a.d + t[s]) & 3; a.d = d;
+        const ns = s+1 === n ? 0 : s+1; g[i] = ns; b[i] = P[ns];
+        let x = a.x + DX[d], y = a.y + DY[d];
+        if (x < 0 || y < 0 || x >= w || y >= h){
+          if (wr){ if (x < 0) x = w-1; else if (x >= w) x = 0; if (y < 0) y = h-1; else if (y >= h) y = 0; }
+          else { a.dead = true; dead = true; }
+        }
+        a.x = x; a.y = y;
+      }
+      done++;
+      if (dead){ ants = ants.filter(a => !a.dead); if (!ants.length) break; }
+    }
+    if (performance.now() > deadline) break;
+  }
+  if (done){ steps += done; statSteps += done; imgDirty = needRender = true; }
+  if (!ants.length && running){ pause(); toast('アリがいなくなりました'); }
+  return done;
+}
+function snapshot(){ return { grid: grid.slice(), ants: ants.map(a => ({...a})), W, H, rule, wrap }; }
+function restore(s){
+  if (s.W !== W || s.H !== H){ W = s.W; H = s.H; setupImage(); $('#inW').value = W; $('#inH').value = H; markSizeChip(); }
+  grid = s.grid.slice(); ants = s.ants.map(a => ({...a}));
+  if (s.rule && s.rule !== rule) setRule(s.rule, true);
+  if (s.wrap !== undefined) setWrap(s.wrap);
+  rebuildImage(); updateStats();
+}
+function ensureInitial(){ if (steps === 0) initial = snapshot(); }
+
+function play(){
+  if (!ants.length){ toast('まずアリを置いてください（Aキー）'); return; }
+  ensureInitial();
+  running = true; acc = intervalMs; updatePlayBtn();
+}
+function pause(){ running = false; updatePlayBtn(); }
+function togglePlay(){ running ? pause() : play(); }
+function stepOnce(){
+  if (!ants.length){ toast('アリがいません'); return; }
+  ensureInitial(); stepMany(perTick, Infinity); updateStats();
+}
+function resetToInitial(){
+  pause();
+  if (initial){ restore(initial); steps = 0; toast('初期配置に戻しました'); }
+  else if (steps) { steps = 0; toast('ステップを0にしました'); }
+  else toast('まだ再生していません');
+  updateStats();
+}
+function newBoardState(){ steps = 0; initial = null; pause(); updateStats(); }
+
+/* ====================== undo ====================== */
+function pushUndo(){ undoStack.push(snapshot()); if (undoStack.length > 30) undoStack.shift(); }
+function undo(){
+  const s = undoStack.pop();
+  if (!s){ toast('これ以上戻せません'); return; }
+  restore(s); needRender = true;
+}
+
+/* ====================== view ====================== */
+function resizeCanvas(){
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.round(innerWidth*dpr); cv.height = Math.round(innerHeight*dpr);
+  needRender = true;
+}
+function viewArea(){
+  const mobile = innerWidth <= 860;
+  const panelHidden = document.body.classList.contains('panel-hidden');
+  const l = mobile ? 8 : 92, t = mobile ? 72 : 92;
+  const r = mobile ? 8 : (panelHidden ? 16 : 372);
+  const b = mobile ? 76 : 72;
+  return { x: l, y: t, w: innerWidth - l - r, h: innerHeight - t - b };
+}
+function fit(){
+  const a = viewArea();
+  const s = Math.max(0.05, Math.min(a.w / W, a.h / H));
+  V.s = s; V.ox = a.x + (a.w - W*s)/2; V.oy = a.y + (a.h - H*s)/2;
+  needRender = true; updateZoomLabel();
+}
+function zoomAt(px, py, factor){
+  const ns = clamp(V.s * factor, 0.05, 80);
+  const cx = (px - V.ox) / V.s, cy = (py - V.oy) / V.s;
+  V.s = ns; V.ox = px - cx*ns; V.oy = py - cy*ns;
+  needRender = true; updateZoomLabel();
+}
+function updateZoomLabel(){ $('#zLabel').textContent = '×' + (V.s >= 10 ? Math.round(V.s) : V.s >= 1 ? V.s.toFixed(1) : V.s.toFixed(2)); }
+const toCell = (px, py) => [Math.floor((px - V.ox)/V.s), Math.floor((py - V.oy)/V.s)];
+
+/* ====================== render ====================== */
+let hover = null, rectPreview = null;
+function render(){
+  if (imgDirty){ octx.putImageData(img, 0, 0); imgDirty = false; }
+  const w = innerWidth, h = innerHeight, s = V.s;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,w,h);
+  // board shadow
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,.22)'; ctx.shadowBlur = 40; ctx.shadowOffsetY = 10;
+  ctx.fillStyle = PAL[0]; ctx.fillRect(V.ox, V.oy, W*s, H*s);
+  ctx.restore();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(off, V.ox, V.oy, W*s, H*s);
+
+  const x0 = clamp(Math.floor(-V.ox/s), 0, W), x1 = clamp(Math.ceil((w - V.ox)/s), 0, W);
+  const y0 = clamp(Math.floor(-V.oy/s), 0, H), y1 = clamp(Math.ceil((h - V.oy)/s), 0, H);
+  // grid lines
+  if (s >= 9){
+    ctx.strokeStyle = `rgba(128,128,140,${Math.min(.35, (s-9)/30 + .12)})`; ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = x0; x <= x1; x++){ const px = Math.round(V.ox + x*s) + .5; ctx.moveTo(px, V.oy + y0*s); ctx.lineTo(px, V.oy + y1*s); }
+    for (let y = y0; y <= y1; y++){ const py = Math.round(V.oy + y*s) + .5; ctx.moveTo(V.ox + x0*s, py); ctx.lineTo(V.ox + x1*s, py); }
+    ctx.stroke();
+  }
+  // ants
+  const big = s >= 6;
+  const maxDraw = 20000;
+  let drawn = 0;
+  for (let k = 0; k < ants.length && drawn < maxDraw; k++){
+    const a = ants[k];
+    if (a.x < x0-1 || a.x > x1 || a.y < y0-1 || a.y > y1) continue;
+    drawn++;
+    const cx = V.ox + (a.x + .5)*s, cy = V.oy + (a.y + .5)*s;
+    ctx.fillStyle = ANT_COLORS[a.c];
+    if (big){
+      const r = s*.46;
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(a.d * Math.PI/2);
+      ctx.beginPath(); ctx.moveTo(0, -r); ctx.lineTo(r*.82, r*.72); ctx.lineTo(0, r*.38); ctx.lineTo(-r*.82, r*.72); ctx.closePath();
+      ctx.lineWidth = Math.max(1.2, s*.07); ctx.strokeStyle = '#fff'; ctx.lineJoin = 'round';
+      ctx.stroke(); ctx.fill(); ctx.restore();
+    } else {
+      const r = Math.max(2.2, s*.9);
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.fill();
+      if (r > 2.5){ ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.stroke(); }
+    }
+  }
+  // rect preview
+  if (rectPreview){
+    const {x0:a, y0:b, x1:c, y1:d, val} = rectPreview;
+    const rx = Math.min(a,c), ry = Math.min(b,d), rw = Math.abs(c-a)+1, rh = Math.abs(d-b)+1;
+    ctx.fillStyle = PAL[val] + '99'; ctx.fillRect(V.ox + rx*s, V.oy + ry*s, rw*s, rh*s);
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#0a84ff';
+    ctx.lineWidth = 1.5; ctx.setLineDash([5,4]); ctx.strokeRect(V.ox + rx*s + .5, V.oy + ry*s + .5, rw*s - 1, rh*s - 1); ctx.setLineDash([]);
+    ctx.font = '600 12px -apple-system, sans-serif'; ctx.fillStyle = '#0a84ff';
+    ctx.fillText(`${rw} × ${rh}`, V.ox + rx*s, V.oy + ry*s - 6);
+  }
+  // hover cursor
+  if (hover && !rectPreview && (tool === 'brush' || tool === 'ant' || tool === 'rect')){
+    const [hx, hy] = hover;
+    ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(10,132,255,.9)';
+    if (tool === 'brush' && brushSize > 1){
+      const r = (brushSize-1)/2;
+      ctx.beginPath(); ctx.arc(V.ox + (hx+.5)*s, V.oy + (hy+.5)*s, (r+.5)*s, 0, Math.PI*2); ctx.stroke();
+    } else {
+      ctx.strokeRect(V.ox + hx*s, V.oy + hy*s, Math.max(s,2), Math.max(s,2));
+    }
+  }
+}
+
+/* ====================== painting ====================== */
+let brushOffsets = [[0,0]];
+function buildBrush(){
+  brushOffsets = [];
+  const r = (brushSize-1)/2, R = Math.ceil(r);
+  for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) if (x*x + y*y <= r*r + r*.8 + .01) brushOffsets.push([x,y]);
+  if (!brushOffsets.length) brushOffsets = [[0,0]];
+}
+function stamp(x, y, v){ for (const [ox, oy] of brushOffsets) setCell(x+ox, y+oy, v); }
+function line(x0, y0, x1, y1, v){
+  let dx = Math.abs(x1-x0), dy = -Math.abs(y1-y0), sx = x0<x1?1:-1, sy = y0<y1?1:-1, err = dx+dy;
+  for (let guard = 0; guard < 100000; guard++){
+    stamp(x0, y0, v);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2*err;
+    if (e2 >= dy){ err += dy; x0 += sx; }
+    if (e2 <= dx){ err += dx; y0 += sy; }
+  }
+  needRender = true;
+}
+function fillRect(a, b, c, d, v){
+  const rx = clamp(Math.min(a,c),0,W-1), ry = clamp(Math.min(b,d),0,H-1), ex = clamp(Math.max(a,c),0,W-1), ey = clamp(Math.max(b,d),0,H-1);
+  for (let y = ry; y <= ey; y++) for (let x = rx; x <= ex; x++) setCell(x, y, v);
+  needRender = true;
+}
+function antClick(x, y, remove){
+  if (x < 0 || y < 0 || x >= W || y >= H) return;
+  const i = antAt(x, y);
+  pushUndo();
+  if (i >= 0){
+    if (remove) ants.splice(i, 1);
+    else ants[i].d = (ants[i].d + 1) & 3;
+  } else if (!remove) ants.push(makeAnt(x, y));
+  else undoStack.pop();
+  needRender = true; updateStats();
+}
+
+/* ====================== pointer input ====================== */
+const pointers = new Map();
+let drag = null, spaceDown = false, longPress = null;
+function pos(e){ const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('pointerdown', e => {
+  cv.setPointerCapture(e.pointerId);
+  const p = pos(e); pointers.set(e.pointerId, p);
+  clearTimeout(longPress);
+  if (pointers.size === 2){
+    if (drag && drag.type === 'paint' && drag.undoPushed){ const s = undoStack.pop(); if (s) restore(s); }
+    rectPreview = null;
+    const [a, b] = [...pointers.values()];
+    drag = { type:'pinch', d0: Math.hypot(a.x-b.x, a.y-b.y) || 1, mx: (a.x+b.x)/2, my: (a.y+b.y)/2, s0: V.s, ox0: V.ox, oy0: V.oy };
+    return;
+  }
+  if (pointers.size > 2) return;
+  const isPan = tool === 'hand' || e.button === 1 || spaceDown;
+  if (isPan){ drag = { type:'pan', sx:p.x, sy:p.y, ox:V.ox, oy:V.oy }; cv.classList.add('dragging'); return; }
+  const [cx, cy] = toCell(p.x, p.y);
+  const alt = e.button === 2;
+  if (tool === 'brush'){
+    pushUndo();
+    const v = alt ? 0 : paintColor;
+    stamp(cx, cy, v); needRender = true;
+    drag = { type:'paint', lx:cx, ly:cy, v, undoPushed:true };
+  } else if (tool === 'rect'){
+    rectPreview = { x0:cx, y0:cy, x1:cx, y1:cy, val: alt ? 0 : paintColor };
+    drag = { type:'rect' }; needRender = true;
+  } else if (tool === 'ant'){
+    if (e.pointerType === 'touch'){
+      // long press = delete
+      drag = { type:'antTap', cx, cy, sx:p.x, sy:p.y };
+      longPress = setTimeout(() => { if (drag && drag.type === 'antTap'){ antClick(drag.cx, drag.cy, true); drag = null; if (navigator.vibrate) navigator.vibrate(10); } }, 450);
+    } else antClick(cx, cy, alt);
+  }
+});
+cv.addEventListener('pointermove', e => {
+  const p = pos(e);
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p);
+  const c = toCell(p.x, p.y);
+  if (!hover || hover[0] !== c[0] || hover[1] !== c[1]){ hover = c; needRender = true; }
+  if (!drag) return;
+  if (drag.type === 'pinch' && pointers.size >= 2){
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x-b.x, a.y-b.y) || 1, mx = (a.x+b.x)/2, my = (a.y+b.y)/2;
+    const ns = clamp(drag.s0 * d / drag.d0, 0.05, 80);
+    const cx = (drag.mx - drag.ox0)/drag.s0, cy = (drag.my - drag.oy0)/drag.s0;
+    V.s = ns; V.ox = mx - cx*ns; V.oy = my - cy*ns; needRender = true; updateZoomLabel();
+  } else if (drag.type === 'pan'){
+    V.ox = drag.ox + p.x - drag.sx; V.oy = drag.oy + p.y - drag.sy; needRender = true;
+  } else if (drag.type === 'paint'){
+    if (c[0] !== drag.lx || c[1] !== drag.ly){ line(drag.lx, drag.ly, c[0], c[1], drag.v); drag.lx = c[0]; drag.ly = c[1]; }
+  } else if (drag.type === 'rect'){
+    rectPreview.x1 = c[0]; rectPreview.y1 = c[1]; needRender = true;
+  } else if (drag.type === 'antTap'){
+    if (Math.hypot(p.x-drag.sx, p.y-drag.sy) > 10){ clearTimeout(longPress); drag = null; }
+  }
+});
+function endPointer(e){
+  pointers.delete(e.pointerId);
+  clearTimeout(longPress);
+  if (!drag) return;
+  if (drag.type === 'rect' && rectPreview){
+    pushUndo();
+    fillRect(rectPreview.x0, rectPreview.y0, rectPreview.x1, rectPreview.y1, rectPreview.val);
+    rectPreview = null;
+  } else if (drag.type === 'antTap' && e.type === 'pointerup'){
+    antClick(drag.cx, drag.cy, false);
+  }
+  if (drag.type === 'pinch' && pointers.size === 1){
+    const [p] = [...pointers.values()];
+    drag = { type:'pan', sx:p.x, sy:p.y, ox:V.ox, oy:V.oy }; return;
+  }
+  if (pointers.size === 0){ drag = null; cv.classList.remove('dragging'); }
+  needRender = true;
+}
+cv.addEventListener('pointerup', endPointer);
+cv.addEventListener('pointercancel', endPointer);
+cv.addEventListener('pointerleave', () => { if (!drag){ hover = null; needRender = true; } });
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const p = pos(e);
+  if (e.shiftKey){
+    V.ox -= e.deltaX || e.deltaY; V.oy -= e.deltaX ? e.deltaY : 0; needRender = true;
+  } else {
+    const dy = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
+    zoomAt(p.x, p.y, Math.exp(-clamp(dy, -200, 200) * (e.ctrlKey ? 0.01 : 0.0018)));
+  }
+}, { passive:false });
+
+/* ====================== tools & UI ====================== */
+const HINTS = {
+  hand: '<b>移動</b>　ドラッグで移動・ホイールでズーム',
+  brush: '<b>ブラシ</b>　左で塗る・右で白・Space+ドラッグで移動',
+  rect: '<b>四角形</b>　ドラッグで塗りつぶし・右で白',
+  ant: '<b>アリ</b>　クリックで配置・再クリックで回転・右クリックで削除'
+};
+function setTool(t){
+  tool = t;
+  $$('.tool[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+  cv.className = 'tool-' + t;
+  $('#hint').innerHTML = HINTS[t];
+  needRender = true;
+}
+$$('.tool[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+$('#btnUndo').onclick = undo;
+$('#btnFitM').onclick = fit;
+$('#zIn').onclick = () => zoomAt(innerWidth/2, innerHeight/2, 1.5);
+$('#zOut').onclick = () => zoomAt(innerWidth/2, innerHeight/2, 1/1.5);
+$('#zFit').onclick = fit;
+
+const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.2v13.6c0 .9 1 1.4 1.7.9l10-6.8c.6-.4.6-1.3 0-1.7l-10-6.8C9 4 8 4.4 8 5.2z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4.2" height="15" rx="1.4"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.4"/></svg>';
+function updatePlayBtn(){ $('#btnPlay').innerHTML = running ? ICON_PAUSE : ICON_PLAY; }
+$('#btnPlay').onclick = togglePlay;
+$('#btnStep').onclick = stepOnce;
+$('#btnReset').onclick = resetToInitial;
+
+function togglePanel(force){
+  const hidden = force !== undefined ? !force : !document.body.classList.contains('panel-hidden');
+  document.body.classList.toggle('panel-hidden', hidden);
+}
+$('#btnPanel').onclick = () => togglePanel();
+$('#btnPanelClose').onclick = () => togglePanel(false);
+
+/* --- speed --- */
+const msFromPos = p => p <= 0 ? 0 : +(Math.pow(10, -2 + (p/1000)*5)).toPrecision(3);   // 0.01ms … 1000ms
+const posFromMs = ms => ms <= 0 ? 0 : clamp(Math.round((Math.log10(ms) + 2) / 5 * 1000), 1, 1000);
+const perFromPos = p => Math.max(1, Math.round(Math.pow(10, (p/1000)*5)));               // 1 … 100000
+const posFromPer = n => clamp(Math.round(Math.log10(Math.max(1,n)) / 5 * 1000), 0, 1000);
+function setRangeFill(r){ r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%'); }
+function setIntervalMs(ms, from){
+  ms = Math.max(0, +ms || 0); intervalMs = ms;
+  if (from !== 'range'){ $('#rgMs').value = posFromMs(ms); }
+  if (from !== 'input'){ $('#inMs').value = ms; }
+  setRangeFill($('#rgMs'));
+  $$('#msChips .chip').forEach(c => c.classList.toggle('on', +c.dataset.ms === ms));
+  updateSpeedNote(); store.set('langton.speed', { ms:intervalMs, per:perTick });
+}
+function setPerTick(n, from){
+  n = clamp(Math.round(+n || 1), 1, 10000000); perTick = n;
+  if (from !== 'range') $('#rgPer').value = posFromPer(n);
+  if (from !== 'input') $('#inPer').value = n;
+  setRangeFill($('#rgPer'));
+  updateSpeedNote(); store.set('langton.speed', { ms:intervalMs, per:perTick });
+}
+function updateSpeedNote(){
+  const el = $('#speedNote');
+  if (intervalMs <= 0) el.innerHTML = '<b>最速モード</b>：1フレームに処理できるだけ進めます。';
+  else {
+    const sps = perTick * 1000 / intervalMs;
+    el.innerHTML = `目標 <b>${sps >= 1 ? fmt(sps) : sps.toFixed(2)} ステップ/秒</b>（${intervalMs}ms ごとに ${fmt(perTick)} 歩）。上限はPCの性能次第です。`;
+  }
+}
+$('#rgMs').oninput = e => setIntervalMs(msFromPos(+e.target.value), 'range');
+$('#inMs').oninput = e => { if (e.target.value !== '') setIntervalMs(e.target.value, 'input'); };
+$('#inMs').onchange = e => setIntervalMs(e.target.value);
+$('#rgPer').oninput = e => setPerTick(perFromPos(+e.target.value), 'range');
+$('#inPer').oninput = e => { if (e.target.value !== '') setPerTick(e.target.value, 'input'); };
+$('#inPer').onchange = e => setPerTick(e.target.value);
+$$('#msChips .chip').forEach(c => c.onclick = () => setIntervalMs(+c.dataset.ms));
+
+/* --- ants --- */
+function setAntDir(d){ antDir = d; $$('#dirSeg button').forEach(b => b.classList.toggle('on', +b.dataset.d === d)); }
+$$('#dirSeg button').forEach(b => b.onclick = () => setAntDir(+b.dataset.d));
+$('#btnAddAnts').onclick = () => {
+  const n = clamp(parseInt($('#inAntN').value) || 1, 1, 100000);
+  pushUndo();
+  for (let i = 0; i < n; i++) ants.push(makeAnt((Math.random()*W)|0, (Math.random()*H)|0));
+  needRender = true; updateStats(); toast(`${fmt(n)}匹追加しました`);
+};
+$('#btnCenterAnt').onclick = () => { pushUndo(); ants.push(makeAnt(W>>1, H>>1)); needRender = true; updateStats(); };
+$('#btnClearAnts').onclick = () => { if (!ants.length) return; pushUndo(); ants = []; pause(); needRender = true; updateStats(); };
+
+/* --- paint --- */
+function setBrush(n, from){
+  brushSize = clamp(Math.round(+n || 1), 1, 200);
+  if (from !== 'range') $('#rgBrush').value = Math.min(brushSize, 50);
+  if (from !== 'input') $('#inBrush').value = brushSize;
+  setRangeFill($('#rgBrush')); buildBrush(); needRender = true;
+}
+$('#rgBrush').oninput = e => setBrush(e.target.value, 'range');
+$('#inBrush').oninput = e => { if (e.target.value !== '') setBrush(e.target.value, 'input'); };
+$('#inBrush').onchange = e => setBrush(e.target.value);
+function fillAll(v){ pushUndo(); grid.fill(v); rebuildImage(); newBoardState(); }
+$('#btnClearBoard').onclick = () => fillAll(0);
+$('#btnFillBlack').onclick = () => fillAll(1);
+$('#btnInvert').onclick = () => { pushUndo(); for (let i = 0; i < grid.length; i++) grid[i] = grid[i] === 0 ? 1 : grid[i] === 1 ? 0 : grid[i]; rebuildImage(); };
+$('#rgNoise').oninput = e => { $('#noiseLbl').textContent = e.target.value + '%'; setRangeFill(e.target); };
+function noise(center){
+  pushUndo();
+  const p = +$('#rgNoise').value / 100;
+  const s = center ? Math.max(8, Math.round(Math.min(W, H) * .25)) : 0;
+  const x0 = center ? (W>>1) - (s>>1) : 0, y0 = center ? (H>>1) - (s>>1) : 0, x1 = center ? x0 + s : W, y1 = center ? y0 + s : H;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) grid[y*W+x] = Math.random() < p ? 1 : 0;
+  rebuildImage();
+}
+$('#btnNoise').onclick = () => noise(false);
+$('#btnNoiseC').onclick = () => noise(true);
+
+/* --- rule & world --- */
+$('#inRule').addEventListener('change', e => setRule(e.target.value));
+$('#inRule').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+(() => {
+  const el = $('#ruleChips');
+  RULE_CHIPS.forEach(r => { const b = document.createElement('button'); b.className = 'chip mono'; b.dataset.r = r; b.textContent = r; b.onclick = () => setRule(r); el.appendChild(b); });
+})();
+function setWrap(v){ wrap = !!v; $$('#edgeSeg button').forEach(b => b.classList.toggle('on', !!+b.dataset.w === wrap)); }
+$$('#edgeSeg button').forEach(b => b.onclick = () => setWrap(!!+b.dataset.w));
+function markSizeChip(){ $$('#sizeChips .chip').forEach(c => c.classList.toggle('on', +c.dataset.s === W && W === H)); }
+$('#btnSize').onclick = () => { pushUndo(); resizeGrid(+$('#inW').value, +$('#inH').value); newBoardState(); fit(); };
+$$('#sizeChips .chip').forEach(c => c.onclick = () => { pushUndo(); resizeGrid(+c.dataset.s, +c.dataset.s); newBoardState(); fit(); });
+
+/* ====================== presets ====================== */
+function mulberry(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const PRESETS = [
+  { name:'クラシック', desc:'1匹 → 約1万歩でハイウェイ', build:p => p.ant(p.cx, p.cy, 0) },
+  { name:'ふたご', desc:'背中合わせの2匹', build:p => { p.ant(p.cx, p.cy-1, 0); p.ant(p.cx, p.cy+1, 2); } },
+  { name:'四方の守護者', desc:'外を向いた4匹・左右対称', build:p => { p.ant(p.cx, p.cy-1, 0); p.ant(p.cx+1, p.cy, 1); p.ant(p.cx, p.cy+1, 2); p.ant(p.cx-1, p.cy, 3); } },
+  { name:'黒い正方形', desc:'黒いブロックの中から脱出', build:p => { const s = 24; p.rect(p.cx - s/2, p.cy - s/2, s, s, 1); p.ant(p.cx, p.cy, 0); } },
+  { name:'市松模様', desc:'チェッカーの上を歩く', build:p => { const s = 36; for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) if ((x+y) & 1) p.set(p.cx - s/2 + x, p.cy - s/2 + y, 1); p.ant(p.cx, p.cy, 0); } },
+  { name:'リングの檻', desc:'円の中に閉じ込めると…', build:p => { const r = 20; for (let t = 0; t < 1000; t++){ const a = t/1000*Math.PI*2; p.set(Math.round(p.cx + r*Math.cos(a)), Math.round(p.cy + r*Math.sin(a)), 1); } p.ant(p.cx, p.cy, 0); } },
+  { name:'十字路', desc:'黒い線と交差する2匹', build:p => { for (let i = 0; i < p.W; i++) p.set(i, p.cy, 1); for (let j = 0; j < p.H; j++) p.set(p.cx, j, 1); p.ant(p.cx - 12, p.cy - 12, 0); p.ant(p.cx + 12, p.cy + 12, 2); } },
+  { name:'アリの行列', desc:'横一列に並んだ9匹', build:p => { for (let i = 0; i < 9; i++) p.ant(p.cx - 32 + i*8, p.cy, 0); } },
+  { name:'ランダムの海', desc:'ノイズの中のアリ', build:p => { const r = mulberry(7), s = 50; for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) if (r() < .5) p.set(p.cx - s/2 + x, p.cy - s/2 + y, 1); p.ant(p.cx, p.cy, 0); } },
+  { name:'すれ違い', desc:'離れた2匹がぶつかる', build:p => { p.ant(p.cx - 22, p.cy, 1); p.ant(p.cx + 22, p.cy + 3, 3); } },
+  { name:'ストライプ', desc:'縦縞の上で迷走', build:p => { for (let x = p.cx - 30; x < p.cx + 30; x += 2) for (let y = p.cy - 30; y < p.cy + 30; y++) p.set(x, y, 1); p.ant(p.cx, p.cy, 0); } },
+  { name:'カオス', desc:'RLR：永遠に混沌', rule:'RLR', build:p => p.ant(p.cx, p.cy, 0) },
+  { name:'対称な脳', desc:'LLRR：左右対称に成長', rule:'LLRR', build:p => p.ant(p.cx, p.cy, 0) },
+  { name:'四角を描く', desc:'LRRRRRLLR：四角く塗る', rule:'LRRRRRLLR', build:p => p.ant(p.cx, p.cy, 0) },
+  { name:'三角形', desc:'RRLLLRLLLRRR：三角に成長', rule:'RRLLLRLLLRRR', build:p => p.ant(p.cx, p.cy, 0) },
+  { name:'うねるハイウェイ', desc:'LLRRRLRLRLLR', rule:'LLRRRLRLRLLR', build:p => p.ant(p.cx, p.cy, 0) },
+];
+function buildPreset(pr, w, h){
+  const g = new Uint8Array(w*h), a = []; let ci = 0;
+  const api = { W:w, H:h, cx:w>>1, cy:h>>1,
+    set(x, y, v = 1){ x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < w && y < h) g[y*w+x] = v; },
+    rect(x, y, rw, rh, v = 1){ for (let j = 0; j < rh; j++) for (let i = 0; i < rw; i++) api.set(x+i, y+j, v); },
+    ant(x, y, d = 0){ x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < w && y < h) a.push({ x, y, d: d & 3, c: (ci++) % ANT_COLORS.length }); } };
+  pr.build(api);
+  return { g, a, rule: pr.rule || 'RL' };
+}
+function applyPreset(pr){
+  pushUndo();
+  const { g, a, rule: r } = buildPreset(pr, W, H);
+  grid = g; ants = a; antColorIdx = a.length;
+  setRule(r, true); rebuildImage(); newBoardState(); needRender = true;
+  toast(`「${pr.name}」を読み込みました`);
+}
+function drawThumbFromGrid(canvas, g, w, h, a, crop){
+  let x0 = 0, y0 = 0, x1 = w-1, y1 = h-1;
+  if (crop){
+    x0 = w; y0 = h; x1 = -1; y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (g[y*w+x]){ if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (a) for (const t of a){ x0 = Math.min(x0, t.x); x1 = Math.max(x1, t.x); y0 = Math.min(y0, t.y); y1 = Math.max(y1, t.y); }
+    if (x1 < 0){ x0 = y0 = 0; x1 = w-1; y1 = h-1; }
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const side = Math.min(Math.max(w, h), Math.max(40, Math.max(x1 - x0, y1 - y0) + 10));
+    x0 = Math.round(cx - side/2); y0 = Math.round(cy - side/2); x1 = x0 + side - 1; y1 = y0 + side - 1;
+  }
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+  canvas.width = cw; canvas.height = ch;
+  const c = canvas.getContext('2d'), id = c.createImageData(cw, ch), b = new Uint32Array(id.data.buffer);
+  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++){
+    const gx = x + x0, gy = y + y0;
+    b[y*cw+x] = PAL32[(gx >= 0 && gy >= 0 && gx < w && gy < h) ? g[gy*w+gx] % 12 : 0];
+  }
+  c.putImageData(id, 0, 0);
+  if (a){ const r = Math.max(1, Math.round(cw / 60)); for (const t of a){ c.fillStyle = ANT_COLORS[t.c % ANT_COLORS.length]; c.fillRect(t.x - x0 - r, t.y - y0 - r, r*2+1, r*2+1); } }
+}
+function simulateThumb(pr){
+  const S = 150, { g, a, rule: r } = buildPreset(pr, S, S);
+  const t = [...r].map(ch => TURN[ch]), n = r.length;
+  let A = a.map(x => ({...x}));
+  for (let s = 0; s < 12000 && A.length; s++){
+    for (const q of A){
+      const i = q.y*S + q.x, v = g[i];
+      q.d = (q.d + t[v]) & 3; g[i] = v+1 === n ? 0 : v+1;
+      q.x = (q.x + DX[q.d] + S) % S; q.y = (q.y + DY[q.d] + S) % S;
+    }
+  }
+  return { g, A, S };
+}
+function renderPresets(){
+  const el = $('#presetGrid'); el.innerHTML = '';
+  PRESETS.forEach((pr, idx) => {
+    const b = document.createElement('button'); b.className = 'card';
+    const c = document.createElement('canvas'); c.width = c.height = 150;
+    b.appendChild(c);
+    if (pr.rule) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = pr.rule.length > 7 ? pr.rule.slice(0,6) + '…' : pr.rule; b.appendChild(t); }
+    b.insertAdjacentHTML('beforeend', `<div class="meta"><b>${pr.name}</b><small>${pr.desc}</small></div>`);
+    b.onclick = () => applyPreset(pr);
+    el.appendChild(b);
+    setTimeout(() => { const { g, A, S } = simulateThumb(pr); drawThumbFromGrid(c, g, S, S, A, true); }, 30 + idx*15);
+  });
+}
+
+/* ====================== saved layouts ====================== */
+const SAVE_KEY = 'langton.saves.v1';
+function b64enc(bytes){ let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i+8192)); return btoa(s); }
+function b64dec(str){ const s = atob(str), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
+function encodeGrid(g){
+  const out = [];
+  for (let i = 0; i < g.length;){
+    const v = g[i]; let j = i; while (j < g.length && g[j] === v) j++;
+    let run = j - i; out.push(v);
+    while (run >= 128){ out.push((run & 127) | 128); run = Math.floor(run / 128); }
+    out.push(run); i = j;
+  }
+  return b64enc(Uint8Array.from(out));
+}
+function decodeGrid(str, len){
+  const b = b64dec(str), g = new Uint8Array(len); let p = 0, i = 0;
+  while (i < b.length && p < len){
+    const v = b[i++]; let run = 0, mul = 1, byte;
+    do { byte = b[i++]; run += (byte & 127) * mul; mul *= 128; } while (byte & 128);
+    g.fill(v, p, Math.min(len, p + run)); p += run;
+  }
+  return g;
+}
+function makeThumb(s){
+  const c = document.createElement('canvas'), T = 160; c.width = c.height = T;
+  const x = c.getContext('2d');
+  const tmp = document.createElement('canvas'); drawThumbFromGrid(tmp, s.grid, s.W, s.H, null);
+  const k = Math.min(T / s.W, T / s.H);
+  x.fillStyle = PAL[0]; x.fillRect(0, 0, T, T);
+  x.imageSmoothingEnabled = k < 1;
+  const dw = s.W*k, dh = s.H*k, ox = (T-dw)/2, oy = (T-dh)/2;
+  x.drawImage(tmp, ox, oy, dw, dh);
+  for (const a of s.ants.slice(0, 2000)){ x.fillStyle = ANT_COLORS[a.c % ANT_COLORS.length]; x.beginPath(); x.arc(ox + (a.x+.5)*k, oy + (a.y+.5)*k, Math.max(2, k*.7), 0, Math.PI*2); x.fill(); }
+  return c.toDataURL('image/png');
+}
+let saves = store.get(SAVE_KEY, []);
+function persistSaves(){ if (!store.set(SAVE_KEY, saves)){ toast('保存容量がいっぱいです。古い配置を削除してください'); return false; } return true; }
+function saveCurrent(){
+  const src = (saveWhat === 'init' && initial && steps > 0) ? initial : snapshot();
+  if (saveWhat === 'init' && !(initial && steps > 0)) toast('まだ再生していないので今の盤面を保存します');
+  const name = $('#inSaveName').value.trim() || `マイ配置 ${saves.length + 1}`;
+  const item = { id: Date.now().toString(36) + Math.random().toString(36).slice(2,6), name, W: src.W, H: src.H, rule: src.rule, wrap: src.wrap,
+    grid: encodeGrid(src.grid), ants: src.ants.map(a => [a.x, a.y, a.d, a.c]), thumb: makeThumb(src), date: Date.now() };
+  saves.unshift(item);
+  if (!persistSaves()){ saves.shift(); return; }
+  $('#inSaveName').value = '';
+  renderSaves(); toast(`「${name}」を保存しました`);
+}
+function loadSave(item){
+  pushUndo();
+  if (item.W !== W || item.H !== H){ W = item.W; H = item.H; setupImage(); $('#inW').value = W; $('#inH').value = H; markSizeChip(); }
+  grid = decodeGrid(item.grid, W*H);
+  ants = (item.ants || []).map(([x, y, d, c]) => ({ x, y, d, c: c || 0 })); antColorIdx = ants.length;
+  setRule(item.rule || 'RL', true); setWrap(item.wrap !== false);
+  rebuildImage(); newBoardState(); fit(); toast(`「${item.name}」を読み込みました`);
+}
+function renderSaves(){
+  const el = $('#savedGrid'); el.innerHTML = '';
+  if (!saves.length){ el.innerHTML = '<div class="empty" style="grid-column:1/-1">まだ保存した配置はありません。<br>盤面を描いて「保存」を押してみましょう。</div>'; return; }
+  saves.forEach(item => {
+    const b = document.createElement('div'); b.className = 'card'; b.style.cursor = 'pointer';
+    b.innerHTML = `<img alt="" src="${item.thumb}"><span class="tag">${item.rule}</span>
+      <button class="del" title="削除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <div class="meta"><b></b><small>${item.W}×${item.H} · アリ${item.ants.length}匹</small></div>`;
+    b.querySelector('.meta b').textContent = item.name;
+    b.onclick = () => loadSave(item);
+    b.querySelector('.del').onclick = ev => {
+      ev.stopPropagation();
+      if (!confirm(`「${item.name}」を削除しますか？`)) return;
+      saves = saves.filter(s => s.id !== item.id); persistSaves(); renderSaves();
+    };
+    el.appendChild(b);
+  });
+}
+$('#btnSave').onclick = saveCurrent;
+$('#inSaveName').addEventListener('keydown', e => { if (e.key === 'Enter') saveCurrent(); });
+function setSaveWhat(v){ saveWhat = v; $$('#saveWhatSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); }
+$$('#saveWhatSeg button').forEach(b => b.onclick = () => setSaveWhat(b.dataset.v));
+$('#btnExport').onclick = () => {
+  if (!saves.length){ toast('書き出す配置がありません'); return; }
+  const blob = new Blob([JSON.stringify({ app:'langtons-ant', version:1, saves }, null, 0)], { type:'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'langtons-ant-layouts.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+$('#btnImport').onclick = () => $('#fileImport').click();
+$('#fileImport').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try{
+    const data = JSON.parse(await f.text());
+    const list = (data.saves || []).filter(s => s && s.grid && s.W && s.H);
+    const ids = new Set(saves.map(s => s.id));
+    let n = 0; for (const s of list){ if (!ids.has(s.id)){ saves.push(s); n++; } }
+    persistSaves(); renderSaves(); toast(`${n}件読み込みました`);
+  }catch(err){ toast('ファイルを読み込めませんでした'); }
+  e.target.value = '';
+};
+
+/* ====================== misc ====================== */
+let toastTimer;
+function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2000); }
+function updateStats(){ $('#stSteps').textContent = fmt(steps); $('#stAnts').textContent = fmt(ants.length); }
+let spsT = performance.now(), spsSmooth = 0;
+setInterval(() => {
+  const now = performance.now(), sps = statSteps * 1000 / (now - spsT); statSteps = 0; spsT = now;
+  spsSmooth = running ? (spsSmooth*.5 + sps*.5) : 0;
+  $('#stSps').textContent = (spsSmooth >= 1e6 ? (spsSmooth/1e6).toFixed(1) + 'M' : spsSmooth >= 1e4 ? (spsSmooth/1e3).toFixed(0) + 'k' : fmt(spsSmooth)) + '/s';
+  updateStats();
+}, 250);
+
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input, textarea, select')) return;
+  const k = e.key;
+  if (k === ' '){ e.preventDefault(); if (!e.repeat){ spaceDown = true; spaceUsedForPan = false; } return; }
+  if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z'){ e.preventDefault(); undo(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (k === 'ArrowRight' || k === '.'){ e.preventDefault(); stepOnce(); }
+  else if (k === 'Backspace'){ e.preventDefault(); resetToInitial(); }
+  else if (k === 'h' || k === 'H') setTool('hand');
+  else if (k === 'b' || k === 'B') setTool('brush');
+  else if (k === 'r' || k === 'R') setTool('rect');
+  else if (k === 'a' || k === 'A') setTool('ant');
+  else if (k === 'f' || k === 'F') fit();
+  else if (k === 'p' || k === 'P') togglePanel();
+  else if (k === '+' || k === '=') zoomAt(innerWidth/2, innerHeight/2, 1.5);
+  else if (k === '-') zoomAt(innerWidth/2, innerHeight/2, 1/1.5);
+  else if (/^[0-9]$/.test(k)){ const i = k === '0' ? 9 : +k - 1; if (i < nStates){ paintColor = i; renderSwatches(); } }
+});
+let spaceUsedForPan = false;
+cv.addEventListener('pointerdown', () => { if (spaceDown) spaceUsedForPan = true; }, true);
+document.addEventListener('keyup', e => {
+  if (e.key === ' ' && !e.target.matches('input, textarea, select')){
+    e.preventDefault();
+    spaceDown = false;
+    if (!spaceUsedForPan) togglePlay();
+  }
+});
+
+/* ====================== loop ====================== */
+let last = performance.now(), acc = 0;
+function frame(now){
+  const dt = Math.min(now - last, 250); last = now;
+  if (running){
+    const deadline = performance.now() + 12;
+    if (intervalMs <= 0) stepMany(Infinity, deadline);
+    else {
+      acc += dt;
+      const ticks = Math.floor(acc / intervalMs);
+      if (ticks > 0){
+        acc -= ticks * intervalMs;
+        const want = ticks * perTick;
+        const done = stepMany(want, deadline);
+        if (done < want) acc = 0;
+      }
+    }
+  }
+  if (needRender){ render(); needRender = false; }
+  requestAnimationFrame(frame);
+}
+
+/* ====================== init ====================== */
+function init(){
+  if (innerWidth <= 860) document.body.classList.add('panel-hidden');
+  setupImage();
+  const sp = store.get('langton.speed', null);
+  setIntervalMs(sp ? sp.ms : 10); setPerTick(sp ? sp.per : 1);
+  setBrush(1); setAntDir(0); setWrap(true); setSaveWhat('now');
+  $('#inW').value = W; $('#inH').value = H; markSizeChip();
+  setRangeFill($('#rgNoise'));
+  setRule('RL', true);
+  ants = [makeAnt(W>>1, H>>1, 0)];
+  rebuildImage(); setTool('brush'); updatePlayBtn(); updateStats();
+  resizeCanvas(); fit();
+  renderPresets(); renderSaves();
+  requestAnimationFrame(frame);
+}
+addEventListener('resize', () => { resizeCanvas(); });
+init();
+</script>
+</body>
+</html>
