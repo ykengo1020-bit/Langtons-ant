@@ -47,6 +47,9 @@ let ants = [];
 let rule = 'RL', turn = new Int8Array([1,3]), nStates = 2;
 let steps = 0, running = false, playDir = 1;
 let jumpN = 1, pendingJump = 0, jumpTotal = 0;
+let rewindFloor = 0;   // 編集した時点のステップ。これより前は逆算で戻れない
+const canRewind = () => steps > rewindFloor;
+const floorMsg = () => rewindFloor > 0 ? '盤面を編集した時点より前には戻れません（⟲で初期配置へ）' : 'これ以上は戻れません（ステップ0）';
 let intervalMs = 10, perTick = 1;
 let tool = 'brush', brushSize = 1, paintColor = 1, antDir = 0;
 let saveWhat = 'now';
@@ -144,7 +147,7 @@ function stepMany(count, deadline){
 }
 // 逆算：最後に動いたアリから順に1手ずつ戻す（ルールが可逆なので記録なしで正確に戻せる）
 function unstepMany(count, deadline){
-  count = Math.min(count, steps);
+  count = Math.min(count, steps - rewindFloor);
   let done = 0;
   const t = turn, n = nStates, P = PAL32;
   while (done < count && ants.length){
@@ -173,27 +176,31 @@ function cloneAnts(list){ return list.map(a => ({ x:a.x, y:a.y, d:a.d, c:a.c, ch
 function snapshot(){
   const cs = [];
   for (const c of chunks.values()) cs.push([c.cx, c.cy, c.d.slice()]);
-  return { cs, ants: cloneAnts(ants), rule };
+  return { cs, ants: cloneAnts(ants), rule, steps, floor: rewindFloor };
 }
 function restore(s){
   chunks.clear();
   for (const [cx, cy, d] of s.cs){ const c = newChunk(cx, cy); c.d.set(d); rebuildChunk(c); }
   ants = cloneAnts(s.ants);
   if (s.rule && s.rule !== rule) setRule(s.rule, true);
+  if (s.steps !== undefined){ steps = s.steps; rewindFloor = s.floor || 0; }
   needRender = true; updateStats();
 }
 function ensureInitial(){ if (steps === 0) initial = snapshot(); }
 function play(dir = 1){
   if (!ants.length){ toast('まずアリを置いてください（Aキー）'); return; }
-  if (dir < 0 && steps <= 0){ toast('これ以上は戻れません（ステップ0）'); return; }
+  if (dir < 0 && !canRewind()){ toast(floorMsg()); return; }
   cancelJump();
   if (dir > 0) ensureInitial();
   playDir = dir; running = true; acc = intervalMs; updatePlayBtn();
 }
 function pause(){ running = false; updatePlayBtn(); }
-function togglePlay(){ running && playDir > 0 ? pause() : play(1); }
+function togglePlay(){
+  if (pendingJump){ cancelJump(); toast('中断しました'); return; }
+  running && playDir > 0 ? pause() : play(1);
+}
 function toggleReverse(){ running && playDir < 0 ? pause() : play(-1); }
-function cancelJump(){ if (pendingJump){ pendingJump = 0; updateStats(); } }
+function cancelJump(){ if (pendingJump){ pendingJump = 0; updateStats(); updatePlayBtn(); } }
 function setJumpN(v, from){
   jumpN = clamp(Math.round(+v || 1), 1, 1e12);
   if (from !== 'a') $('#inJump').value = jumpN;
@@ -206,36 +213,38 @@ function jumpBy(n){
   pause();
   if (n > 0) ensureInitial();
   if (n < 0){
-    if (steps <= 0){ toast('これ以上は戻れません（ステップ0）'); return; }
-    if (-n > steps) n = -steps;
+    if (!canRewind()){ toast(floorMsg()); return; }
+    if (-n > steps - rewindFloor) n = -(steps - rewindFloor);
   }
-  pendingJump = n; jumpTotal = Math.abs(n);
+  pendingJump = n; jumpTotal = Math.abs(n); updatePlayBtn();
   runJump(performance.now() + (jumpTotal > 200000 ? 30 : 1e9));
 }
 function runJump(deadline){
   if (!pendingJump) return;
   if (pendingJump > 0) pendingJump -= stepMany(pendingJump, deadline);
   else pendingJump += unstepMany(-pendingJump, deadline);
-  if (pendingJump < 0 && steps <= 0) pendingJump = 0;
+  if (pendingJump < 0 && !canRewind()) pendingJump = 0;
   if (pendingJump){
     const pct = Math.floor((1 - Math.abs(pendingJump) / jumpTotal) * 100);
     toast(`${jumpTotal > 0 && pendingJump < 0 ? '巻き戻し中' : '早送り中'}… ${pct}%`);
-  } else if (jumpTotal > 200000) toast('完了しました');
+  } else { if (jumpTotal > 200000) toast('完了しました'); updatePlayBtn(); }
   updateStats();
 }
 function stepOnce(){ jumpBy(jumpN); }
 function resetToInitial(){
   pause();
-  if (initial){ restore(initial); steps = 0; toast('初期配置に戻しました'); }
-  else if (steps){ steps = 0; toast('ステップを0にしました'); }
+  cancelJump();
+  if (initial){ restore(initial); steps = 0; rewindFloor = 0; toast('初期配置に戻しました'); }
+  else if (steps){ steps = 0; rewindFloor = 0; toast('ステップを0にしました'); }
   else toast('まだ再生していません');
   updateStats();
 }
-function newBoardState(){ steps = 0; initial = null; pendingJump = 0; pause(); updateStats(); }
+function newBoardState(){ steps = 0; rewindFloor = 0; initial = null; pendingJump = 0; pause(); updateStats(); }
 
 /* ====================== undo ====================== */
 function pushUndo(){
   undoStack.push(snapshot());
+  rewindFloor = steps;
   const limit = chunks.size > 3000 ? 5 : chunks.size > 800 ? 12 : 30;
   while (undoStack.length > limit) undoStack.shift();
 }
@@ -262,14 +271,19 @@ function viewArea(){
 function fitBox(x0, y0, x1, y1){
   const a = viewArea();
   const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
-  const s = clamp(Math.min(a.w / bw, a.h / bh), 0.02, 40);
+  const s = clamp(Math.min(a.w / bw, a.h / bh), 0.003, 40);
   V.s = s; V.ox = a.x + a.w/2 - (x0 + bw/2)*s; V.oy = a.y + a.h/2 - (y0 + bh/2)*s;
   needRender = true; updateZoomLabel();
 }
 function contentBox(){
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const coarse = chunks.size > 300;
   for (const c of chunks.values()){
     if (chunkEmpty(c)) continue;
+    if (coarse){
+      x0 = Math.min(x0, c.cx*CS); y0 = Math.min(y0, c.cy*CS); x1 = Math.max(x1, c.cx*CS + CS - 1); y1 = Math.max(y1, c.cy*CS + CS - 1);
+      continue;
+    }
     const d = c.d;
     for (let y = 0; y < CS; y++) for (let x = 0; x < CS; x++) if (d[(y << CSH) | x]){
       const gx = c.cx*CS + x, gy = c.cy*CS + y;
@@ -285,12 +299,12 @@ function fit(){
   else { const pad = Math.max(8, Math.round(Math.max(b.x1-b.x0, b.y1-b.y0) * .08)); fitBox(b.x0 - pad, b.y0 - pad, b.x1 + pad, b.y1 + pad); }
 }
 function zoomAt(px, py, factor){
-  const ns = clamp(V.s * factor, 0.02, 80);
+  const ns = clamp(V.s * factor, 0.003, 80);
   const cx = (px - V.ox) / V.s, cy = (py - V.oy) / V.s;
   V.s = ns; V.ox = px - cx*ns; V.oy = py - cy*ns;
   needRender = true; updateZoomLabel();
 }
-function updateZoomLabel(){ $('#zLabel').textContent = '×' + (V.s >= 10 ? Math.round(V.s) : V.s >= 1 ? V.s.toFixed(1) : V.s.toFixed(2)); }
+function updateZoomLabel(){ $('#zLabel').textContent = '×' + (V.s >= 10 ? Math.round(V.s) : V.s >= 1 ? V.s.toFixed(1) : V.s >= .1 ? V.s.toFixed(2) : V.s.toFixed(3)); }
 const toCell = (px, py) => [Math.floor((px - V.ox)/V.s), Math.floor((py - V.oy)/V.s)];
 function visibleCells(){
   return { x0: Math.floor(-V.ox / V.s), y0: Math.floor(-V.oy / V.s), x1: Math.ceil((innerWidth - V.ox) / V.s) - 1, y1: Math.ceil((innerHeight - V.oy) / V.s) - 1 };
@@ -318,7 +332,8 @@ const ACCENT = () => getComputedStyle(document.documentElement).getPropertyValue
 function render(){
   const w = innerWidth, h = innerHeight, s = V.s;
   ctx.setTransform(dpr,0,0,dpr,0,0);
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = s < 1;
+  if (s < 1) ctx.imageSmoothingQuality = 'high';
   ctx.fillStyle = PAL[0]; ctx.fillRect(0, 0, w, h);
 
   const vc = visibleCells();
@@ -487,7 +502,7 @@ cv.addEventListener('pointermove', e => {
   if (drag.type === 'pinch' && pointers.size >= 2){
     const [a, b] = [...pointers.values()];
     const d = Math.hypot(a.x-b.x, a.y-b.y) || 1, mx = (a.x+b.x)/2, my = (a.y+b.y)/2;
-    const ns = clamp(drag.s0 * d / drag.d0, 0.02, 80);
+    const ns = clamp(drag.s0 * d / drag.d0, 0.003, 80);
     const cx = (drag.mx - drag.ox0)/drag.s0, cy = (drag.my - drag.oy0)/drag.s0;
     V.s = ns; V.ox = mx - cx*ns; V.oy = my - cy*ns; needRender = true; updateZoomLabel();
   } else if (drag.type === 'pan'){
@@ -559,7 +574,7 @@ $('#btnFollowM').onclick = () => setFollow(!follow);
 const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.2v13.6c0 .9 1 1.4 1.7.9l10-6.8c.6-.4.6-1.3 0-1.7l-10-6.8C9 4 8 4.4 8 5.2z"/></svg>';
 const ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4.2" height="15" rx="1.4"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.4"/></svg>';
 function updatePlayBtn(){
-  $('#btnPlay').innerHTML = running && playDir > 0 ? ICON_PAUSE : ICON_PLAY;
+  $('#btnPlay').innerHTML = (running && playDir > 0) || pendingJump ? ICON_PAUSE : ICON_PLAY;
   $('#btnRev').classList.toggle('on', running && playDir < 0);
   $('#btnRev').innerHTML = running && playDir < 0 ? ICON_PAUSE : ICON_REV;
 }
@@ -698,11 +713,11 @@ $('#btnNoise').onclick = () => noise(false);
 $('#btnNoiseC').onclick = () => noise(true);
 
 /* --- rule --- */
-$('#inRule').addEventListener('change', e => setRule(e.target.value));
+$('#inRule').addEventListener('change', e => { pushUndo(); setRule(e.target.value); });
 $('#inRule').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
 (() => {
   const el = $('#ruleChips');
-  RULE_CHIPS.forEach(r => { const b = document.createElement('button'); b.className = 'chip mono'; b.dataset.r = r; b.textContent = r; b.onclick = () => setRule(r); el.appendChild(b); });
+  RULE_CHIPS.forEach(r => { const b = document.createElement('button'); b.className = 'chip mono'; b.dataset.r = r; b.textContent = r; b.onclick = () => { if (r === rule) return; pushUndo(); setRule(r); }; el.appendChild(b); });
 })();
 
 /* ====================== presets ====================== */
@@ -908,6 +923,44 @@ $('#fileImport').onchange = async e => {
   e.target.value = '';
 };
 
+/* ====================== share link ====================== */
+const b64url = b => b64enc(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64url = t => { t = t.replace(/-/g, '+').replace(/_/g, '/'); return b64dec(t + '='.repeat((4 - t.length % 4) % 4)); };
+async function deflate(str){
+  const st = new Blob([str]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(st).arrayBuffer());
+}
+async function inflate(bytes){
+  const st = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return await new Response(st).text();
+}
+async function shareLink(){
+  try{
+    const src = (initial && steps > 0) ? initial : snapshot();
+    const cs = [];
+    for (const [cx, cy, d] of src.cs){ let any = false; for (let i = 0; i < CN; i++) if (d[i]){ any = true; break; } if (any) cs.push([cx, cy, encodeGrid(d)]); }
+    const data = JSON.stringify({ r: src.rule, c: cs, a: src.ants.map(a => [a.x, a.y, a.d, a.c]) });
+    const code = b64url(await deflate(data));
+    if (code.length > 60000){ toast('配置が大きすぎてリンクにできません（JSON書き出しを使ってください）'); return; }
+    const url = location.origin + location.pathname + '#s=' + code;
+    try{ await navigator.clipboard.writeText(url); toast(steps > 0 ? '再生前の初期配置をリンクにしてコピーしました' : '共有リンクをコピーしました'); }
+    catch(e){ window.prompt('このリンクをコピーしてください', url); }
+  }catch(e){ toast('このブラウザでは共有リンクを作れません'); }
+}
+async function loadFromHash(){
+  const m = location.hash.match(/^#s=([A-Za-z0-9_-]+)/);
+  if (!m) return false;
+  try{
+    const o = JSON.parse(await inflate(unb64url(m[1])));
+    loadSave({ name: '共有された配置', chunks: o.c || [], ants: o.a || [], rule: o.r || 'RL' });
+    undoStack.length = 0;
+  }catch(e){ toast('共有リンクを読み込めませんでした'); }
+  history.replaceState(null, '', location.pathname + location.search);
+  return true;
+}
+$('#btnShare').onclick = shareLink;
+addEventListener('hashchange', loadFromHash);
+
 /* ====================== misc ====================== */
 let toastTimer;
 function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2000); }
@@ -923,6 +976,7 @@ setInterval(() => {
 document.addEventListener('keydown', e => {
   if (e.target.matches('input, textarea, select')) return;
   const k = e.key;
+  if (k === 'Escape'){ if (pendingJump){ cancelJump(); toast('中断しました'); } else if (running) pause(); return; }
   if (k === ' ' && e.shiftKey && advanced){ e.preventDefault(); if (!e.repeat) toggleReverse(); return; }
   if (k === ' '){ e.preventDefault(); if (!e.repeat){ spaceDown = true; spaceUsedForPan = false; } return; }
   if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z'){ e.preventDefault(); undo(); return; }
@@ -969,7 +1023,7 @@ function frame(now){
         if (done < want) acc = 0;
       }
     }
-    if (playDir < 0 && steps <= 0){ pause(); toast('ステップ0まで戻りました'); }
+    if (playDir < 0 && !canRewind()){ pause(); toast(rewindFloor > 0 ? '編集した時点まで戻りました' : 'ステップ0まで戻りました'); }
   }
   followStep();
   if (needRender){ render(); needRender = false; }
@@ -989,6 +1043,7 @@ function init(){
   setTool('brush'); updatePlayBtn(); updateStats();
   resizeCanvas(); fitBox(-40, -40, 40, 40);
   renderPresets(); renderSaves();
+  loadFromHash();
   requestAnimationFrame(frame);
 }
 addEventListener('resize', resizeCanvas);
